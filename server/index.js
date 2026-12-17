@@ -1,0 +1,427 @@
+import fs from "fs";
+import path from "path";
+import express from "express";
+import cors from "cors";
+import {
+  ROOT_DIR,
+  getDb,
+  queryAll,
+  queryOne,
+  formatQuestionRow,
+  formatPassageRow,
+  formatTrackRow,
+  appendAttempts
+} from "./db.js";
+import {
+  getUsersDb,
+  registerUser,
+  loginUser,
+  resolveSessionUser,
+  syncUserState,
+  logoutSession
+} from "./userStore.js";
+import { getAiConfigStatus, askAiTutor } from "./aiTutor.js";
+
+const PORT = Number(process.env.PORT) || 4000;
+const HOST = process.env.HOST || "0.0.0.0";
+const app = express();
+
+app.use(cors());
+app.use(express.json({ limit: "1mb" }));
+
+// Clean JSON 400 on malformed request body
+app.use((err, _req, res, next) => {
+  if (err && err.type === "entity.parse.failed") {
+    return res.status(400).json({ ok: false, error: "Format JSON tidak valid" });
+  }
+  return next(err);
+});
+
+// ================= Helper: Hydrate passages & tracks for chosen questions =================
+function hydrateBundle(db, questionRows) {
+  const questions = questionRows.map(formatQuestionRow);
+
+  const passageIds = [...new Set(questions.map((q) => q.passageId).filter(Boolean))];
+  const trackIds = [...new Set(questions.map((q) => q.trackId).filter(Boolean))];
+
+  const passages = {};
+  if (passageIds.length > 0) {
+    const ph = passageIds.map(() => "?").join(",");
+    for (const row of queryAll(db, `SELECT * FROM passages WHERE id IN (${ph})`, passageIds)) {
+      passages[row.id] = formatPassageRow(row);
+    }
+  }
+
+  const tracks = {};
+  if (trackIds.length > 0) {
+    const ph = trackIds.map(() => "?").join(",");
+    for (const row of queryAll(db, `SELECT * FROM audio_tracks WHERE id IN (${ph})`, trackIds)) {
+      tracks[row.id] = formatTrackRow(row);
+    }
+  }
+
+  return { questions, passages, tracks };
+}
+
+function selectBySection(db, section, count, difficulty, excludeSet) {
+  const diffClause = difficulty && difficulty !== "all" ? "AND difficulty = ?" : "";
+  const params = difficulty && difficulty !== "all" ? [section, difficulty] : [section];
+
+  // Fetch randomized candidates (cap at 500 for speed)
+  const rows = queryAll(
+    db,
+    `SELECT * FROM questions WHERE section = ? ${diffClause} ORDER BY RANDOM() LIMIT 500`,
+    params
+  );
+
+  // Prioritize unseen questions & diversify pattern_tag
+  const unseen = rows.filter((r) => !excludeSet.has(r.id));
+  const seen = rows.filter((r) => excludeSet.has(r.id));
+  const ordered = unseen.concat(seen);
+
+  const picked = [];
+  const usedTags = new Set();
+  for (const r of ordered) {
+    if (picked.length >= count) break;
+    if (!usedTags.has(r.pattern_tag)) {
+      picked.push(r);
+      usedTags.add(r.pattern_tag);
+    }
+  }
+  for (const r of ordered) {
+    if (picked.length >= count) break;
+    if (!picked.includes(r)) picked.push(r);
+  }
+  return picked;
+}
+
+function selectReadingGrouped(db, count, difficulty, excludeSet) {
+  const diffClause = difficulty && difficulty !== "all" ? "WHERE difficulty = ?" : "";
+  const params = difficulty && difficulty !== "all" ? [difficulty] : [];
+  const pRows = queryAll(db, `SELECT id FROM passages ${diffClause} ORDER BY RANDOM() LIMIT 120`, params);
+
+  const unseenPassages = [];
+  const seenPassages = [];
+  for (const p of pRows) {
+    const qs = queryAll(db, "SELECT * FROM questions WHERE passage_id = ? ORDER BY id", [p.id]);
+    if (qs.length === 0) continue;
+    const hasUnseen = qs.some((q) => !excludeSet.has(q.id));
+    if (hasUnseen) unseenPassages.push(qs);
+    else seenPassages.push(qs);
+  }
+
+  const picked = [];
+  for (const group of unseenPassages.concat(seenPassages)) {
+    if (picked.length >= count) break;
+    for (const q of group) {
+      if (picked.length < count) picked.push(q);
+    }
+  }
+  return picked;
+}
+
+function selectListeningBalanced(db, count, difficulty, excludeSet) {
+  const diffClause = difficulty && difficulty !== "all" ? "WHERE difficulty = ?" : "";
+  const params = difficulty && difficulty !== "all" ? [difficulty] : [];
+  const tRows = queryAll(db, `SELECT id, part FROM audio_tracks ${diffClause} ORDER BY RANDOM() LIMIT 180`, params);
+
+  // Mix Part A/B dialogues (~60%) with Part C academic mini-lectures (~40%)
+  const dialogues = tRows.filter((t) => t.part !== "Part C");
+  const lectures = tRows.filter((t) => t.part === "Part C");
+
+  const interleaved = [];
+  let di = 0;
+  let li = 0;
+  while (di < dialogues.length || li < lectures.length) {
+    if (di < dialogues.length) interleaved.push(dialogues[di++]);
+    if (di < dialogues.length) interleaved.push(dialogues[di++]);
+    if (li < lectures.length) interleaved.push(lectures[li++]);
+  }
+
+  const unseenGroups = [];
+  const seenGroups = [];
+  for (const t of interleaved) {
+    const qs = queryAll(db, "SELECT * FROM questions WHERE track_id = ? ORDER BY id", [t.id]);
+    if (qs.length === 0) continue;
+    if (qs.some((q) => !excludeSet.has(q.id))) unseenGroups.push(qs);
+    else seenGroups.push(qs);
+  }
+
+  const picked = [];
+  for (const group of unseenGroups.concat(seenGroups)) {
+    if (picked.length >= count) break;
+    for (const q of group) {
+      if (picked.length < count) picked.push(q);
+    }
+  }
+  return picked;
+}
+
+// ================= API Routes =================
+app.get("/api/health", async (_req, res) => {
+  try {
+    const db = await getDb();
+    const totalQuestions = queryOne(db, "SELECT COUNT(*) AS c FROM questions")?.c || 0;
+    res.json({ ok: true, totalQuestions });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/meta", async (_req, res) => {
+  try {
+    const db = await getDb();
+    const secRows = queryAll(db, "SELECT section, COUNT(*) AS c FROM questions GROUP BY section");
+    const diffRows = queryAll(db, "SELECT difficulty, COUNT(*) AS c FROM questions GROUP BY difficulty");
+    const counts = { structure: 0, written: 0, listening: 0, reading: 0 };
+    for (const r of secRows) counts[r.section] = r.c;
+
+    const difficultyCounts = { standard: 0, hard: 0 };
+    for (const r of diffRows) difficultyCounts[r.difficulty] = r.c;
+
+    const totalQuestions = Object.values(counts).reduce((a, b) => a + b, 0);
+    const totalPassages = queryOne(db, "SELECT COUNT(*) AS c FROM passages")?.c || 0;
+    const totalTracks = queryOne(db, "SELECT COUNT(*) AS c FROM audio_tracks")?.c || 0;
+    const dictionarySize = queryOne(db, "SELECT COUNT(*) AS c FROM dictionary")?.c || 0;
+    const sources = queryAll(db, "SELECT id, name, repo_id, url, license, use_case, item_count AS itemCount FROM sources ORDER BY item_count DESC");
+
+    res.json({
+      totalQuestions,
+      counts,
+      difficultyCounts,
+      totalPassages,
+      totalTracks,
+      dictionarySize,
+      sources
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/dictionary", async (_req, res) => {
+  try {
+    const db = await getDb();
+    const entries = queryAll(db, "SELECT word, meaning, category FROM dictionary ORDER BY word");
+    res.json({ entries });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/quiz", async (req, res) => {
+  try {
+    const db = await getDb();
+    const {
+      topic = "mixed",
+      count = 5,
+      difficulty = "all",
+      excludeIds = [],
+      includeIds = []
+    } = req.body || {};
+
+    const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds : []);
+    const wanted = Math.max(1, Math.min(60, Number(count) || 5));
+    let selectedRows = [];
+
+    if (topic === "wrong") {
+      const ids = Array.isArray(includeIds) ? includeIds.slice(0, 60) : [];
+      if (ids.length > 0) {
+        const ph = ids.map(() => "?").join(",");
+        selectedRows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
+      }
+    } else if (topic === "tryout") {
+      const nListen = Math.max(4, Math.round(wanted * 0.34));
+      const nStruct = Math.max(2, Math.round(wanted * 0.17));
+      const nWritten = Math.max(2, Math.round(wanted * 0.16));
+      const nRead = Math.max(3, wanted - nListen - nStruct - nWritten);
+
+      const lRows = selectListeningBalanced(db, nListen, difficulty, excludeSet);
+      const sRows = selectBySection(db, "structure", nStruct, difficulty, excludeSet);
+      const wRows = selectBySection(db, "written", nWritten, difficulty, excludeSet);
+      const rRows = selectReadingGrouped(db, nRead, difficulty, excludeSet);
+      selectedRows = [...lRows, ...sRows, ...wRows, ...rRows];
+    } else if (topic === "mixed") {
+      if (wanted <= 5) {
+        const sRows = selectBySection(db, "structure", 2, difficulty, excludeSet);
+        const wRows = selectBySection(db, "written", 2, difficulty, excludeSet);
+        const lRows = selectListeningBalanced(db, 1, difficulty, excludeSet);
+        selectedRows = [...sRows, ...wRows, ...lRows];
+      } else {
+        const nStruct = Math.max(2, Math.round(wanted * 0.28));
+        const nWritten = Math.max(2, Math.round(wanted * 0.24));
+        const nListen = Math.max(2, Math.round(wanted * 0.22));
+        const nRead = Math.max(2, wanted - nStruct - nWritten - nListen);
+
+        const sRows = selectBySection(db, "structure", nStruct, difficulty, excludeSet);
+        const wRows = selectBySection(db, "written", nWritten, difficulty, excludeSet);
+        const lRows = selectListeningBalanced(db, nListen, difficulty, excludeSet);
+        const rRows = selectReadingGrouped(db, nRead, difficulty, excludeSet);
+        selectedRows = [...sRows, ...wRows, ...lRows, ...rRows];
+      }
+    } else if (topic === "reading") {
+      selectedRows = selectReadingGrouped(db, wanted, difficulty, excludeSet);
+    } else if (topic === "listening") {
+      selectedRows = selectListeningBalanced(db, wanted, difficulty, excludeSet);
+    } else if (topic === "structure" || topic === "written") {
+      selectedRows = selectBySection(db, topic, wanted, difficulty, excludeSet);
+    }
+
+    res.json(hydrateBundle(db, selectedRows));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/questions/by-ids", async (req, res) => {
+  try {
+    const db = await getDb();
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.slice(0, 200) : [];
+    if (ids.length === 0) return res.json({ questions: [], passages: {}, tracks: {} });
+    const ph = ids.map(() => "?").join(",");
+    const rows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
+    res.json(hydrateBundle(db, rows));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/attempts", (req, res) => {
+  try {
+    const { clientId, attempts } = req.body || {};
+    appendAttempts(clientId, attempts);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+function extractBearerToken(req) {
+  const auth = String(req.headers.authorization || "");
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  return "";
+}
+
+// ================= User Profile Auth & Sync Routes =================
+app.post("/api/auth/register", async (req, res) => {
+  try {
+    const { username, pin, initialState } = req.body || {};
+    const result = await registerUser({ username, pin, initialState });
+    if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
+    res.status(result.status).json({ ok: true, ...result.data });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const { username, pin } = req.body || {};
+    const result = await loginUser({ username, pin });
+    if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
+    res.status(result.status).json({ ok: true, ...result.data });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/auth/logout", async (req, res) => {
+  try {
+    await logoutSession(extractBearerToken(req));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/profile/me", async (req, res) => {
+  try {
+    const resolved = await resolveSessionUser(extractBearerToken(req));
+    if (!resolved) {
+      return res.status(401).json({ ok: false, error: "Sesi berakhir, silakan masuk kembali." });
+    }
+    res.json({ ok: true, ...resolved });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.put("/api/profile/sync", async (req, res) => {
+  try {
+    const result = await syncUserState(extractBearerToken(req), req.body?.state);
+    if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
+    res.json(result.data);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ================= Contextual AI Tutor Routes =================
+async function resolveAiActorKey(req) {
+  const token = extractBearerToken(req);
+  if (token) {
+    const resolved = await resolveSessionUser(token);
+    if (resolved?.user?.username) return `user:${resolved.user.username}`;
+  }
+  const cid = String(req.body?.clientId || req.query?.clientId || "").trim().slice(0, 48);
+  const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "local")
+    .split(",")[0]
+    .trim();
+  return cid ? `cid:${cid}` : `ip:${ip}`;
+}
+
+app.get("/api/ai/status", async (req, res) => {
+  try {
+    const actorKey = await resolveAiActorKey(req);
+    res.json({ ok: true, ...getAiConfigStatus(actorKey) });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/ai/chat", async (req, res) => {
+  try {
+    const actorKey = await resolveAiActorKey(req);
+    const { message, history, questionContext } = req.body || {};
+    const result = await askAiTutor({ actorKey, message, history, questionContext });
+    if (result.error) {
+      return res.status(result.status).json({
+        ok: false,
+        error: result.error,
+        quota: result.quota
+      });
+    }
+    res.json(result.data);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Explicit 404 JSON for unknown /api routes before SPA fallback
+app.use("/api", (_req, res) => {
+  res.status(404).json({ ok: false, error: "Endpoint API tidak ditemukan" });
+});
+
+// ================= Serve Production Frontend Build (dist/) =================
+const distDir = path.join(ROOT_DIR, "dist");
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get("*", (req, res, next) => {
+    if (req.path.startsWith("/api")) return next();
+    res.sendFile(path.join(distDir, "index.html"));
+  });
+}
+
+async function start() {
+  const db = await getDb();
+  await getUsersDb();
+  const total = queryOne(db, "SELECT COUNT(*) AS c FROM questions")?.c || 0;
+  app.listen(PORT, HOST, () => {
+    console.log(`useptin Backend API aktif di http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT} (${total} soal dimuat dari SQLite)`);
+  });
+}
+
+start().catch((err) => {
+  console.error("Gagal menjalankan server:", err);
+  process.exit(1);
+});

@@ -1,0 +1,255 @@
+@import "tailwindcss" source("../src");
+@source "../index.html";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    /* coss ui + Craftwork restrained neutral zinc palette */
+    --bg-canvas: #fafafa;
+    --bg-band: #f4f4f5;
+    --bg-card: #ffffff;
+    --bg-soft: #f4f4f5;
+    --bg-hover: #e9e9ec;
+    --border: #e4e4e7;
+    --border-strong: #d4d4d8;
+
+    --ink: #09090b;
+    --ink-muted: #52525b;
+    --ink-faint: #71717a;
+
+    /* Intentional Cobalt accent reserved for focus & primary actions */
+    --brand: #1652f0;
+    --brand-hover: #1244cc;
+    --brand-deep: #0e36a6;
+    --brand-soft: #eef3ff;
+    --brand-border: #c7d7fe;
+
+    --lemon: #facc15;
+    --lemon-soft: #fef9c3;
+    --lemon-ink: #854d0e;
+
+    --ok: #15803d;
+    --ok-soft: #ecfdf3;
+    --ok-border: #86efac;
+
+    --err: #dc2626;
+    --err-soft: #fef2f2;
+    --err-border: #fca5a5;
+
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+  }
+
+  .dark {
+    /* True refined obsidian neutrals (coss ui / Linear dark) */
+    --bg-canvas: #09090b;
+    --bg-band: #111113;
+    --bg-card: #141417;
+    --bg-soft: #1c1c21;
+    --bg-hover: #25252b;
+    --border: #27272a;
+    --border-strong: #3f3f46;
+
+    --ink: #fafafa;
+    --ink-muted: #a1a1aa;
+    --ink-faint: #71717a;
+
+    --brand: #4f83ff;
+    --brand-hover: #3b71f7;
+    --brand-deep: #2558d9;
+    --brand-soft: rgba(79, 131, 255, 0.14);
+    --brand-border: rgba(79, 131, 255, 0.32);
+
+    --lemon: #fde047;
+    --lemon-soft: rgba(250, 204, 21, 0.14);
+    --lemon-ink: #fde047;
+
+    --ok: #4ade80;
+    --ok-soft: rgba(74, 222, 128, 0.12);
+    --ok-border: rgba(74, 222, 128, 0.32);
+
+    --err: #fb7185;
+    --err-soft: rgba(251, 113, 133, 0.12);
+    --err-border: rgba(251, 113, 133, 0.32);
+
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.12);
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--ink);
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+.font-display {
+  font-family: "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif;
+}
+
+.font-reading {
+  font-family: "Newsreader", Georgia, Cambria, serif;
+}
+
+/* ===== coss ui / Craftwork Tactile Surfaces & Buttons ===== */
+.coss-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04), 0 1px 1px rgba(9, 9, 11, 0.02);
+}
+
+.dark .coss-card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.coss-card-interactive {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04), 0 1px 1px rgba(9, 9, 11, 0.02);
+  transition: border-color 160ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.coss-card-interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 16px rgba(9, 9, 11, 0.06), 0 1px 2px rgba(9, 9, 11, 0.04);
+}
+
+.dark .coss-card-interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.coss-btn-primary {
+  background-color: var(--brand);
+  color: #ffffff;
+  border: 1px solid rgba(9, 9, 11, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(9, 9, 11, 0.14);
+  transition: background-color 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+
+.coss-btn-primary:hover {
+  background-color: var(--brand-hover);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 6px rgba(22, 82, 240, 0.24);
+}
+
+.coss-btn-primary:active {
+  transform: scale(0.985);
+}
+
+.coss-btn-secondary {
+  background-color: var(--bg-card);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 1px 2px rgba(9, 9, 11, 0.04);
+  transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.dark .coss-btn-secondary {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.coss-btn-secondary:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-soft);
+}
+
+.coss-btn-secondary:active {
+  transform: scale(0.985);
+}
+
+.we-underline {
+  text-decoration: underline;
+  text-decoration-thickness: 2.5px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--brand);
+  font-weight: 700;
+}
+
+.vocab-dotted {
+  border-bottom: 2px dotted var(--brand);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.vocab-dotted:hover {
+  background-color: var(--brand-soft);
+}
+
+/* ===== Authentic WA / Brat Typographic Sticker ===== */
+.sticker-tile {
+  background-color: #f6f6f6;
+  color: #141414;
+  border: 1px solid #e2e2e2;
+  box-shadow: 0 4px 16px rgba(9, 9, 11, 0.09), 0 1px 3px rgba(9, 9, 11, 0.05);
+}
+
+.sticker-text {
+  font-family: Arial, Helvetica, "Liberation Sans", sans-serif;
+  font-weight: 400;
+  filter: blur(0.45px);
+  letter-spacing: -0.03em;
+}
+
+.sticker-word {
+  display: inline-block;
+  transform: scaleX(0.92);
+}
+
+/* ===== Subtle Micro-Animations ===== */
+@keyframes wiggle {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
+}
+
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.96) translateY(4px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes fadeUp {
+  0% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes dotPop {
+  0% { opacity: 0; transform: scale(0.5); }
+  75% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.animate-wiggle {
+  animation: wiggle 0.34s ease-in-out;
+}
+
+.animate-pop {
+  animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.22s ease-out forwards;
+}
+
+.animate-dot-pop {
+  opacity: 0;
+  animation: dotPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

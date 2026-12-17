@@ -1,0 +1,21 @@
+export const STARTER_VOCAB = [
+  { word: "vital / essential / crucial", meaning: "sangat penting", category: "Reading & Structure", mastered: false },
+  { word: "feasible", meaning: "layak / praktis untuk dilakukan", category: "Reading", mastered: true },
+  { word: "put off (= postpone)", meaning: "menunda", category: "Listening", mastered: true },
+  { word: "couldn't agree more", meaning: "sangat setuju", category: "Listening", mastered: true },
+  { word: "couldn't agree less", meaning: "sangat tidak setuju", category: "Listening", mastered: false },
+  { word: "barely", meaning: "hampir tidak / nyaris tidak", category: "Listening & Structure", mastered: false },
+  { word: "under the weather", meaning: "kurang enak badan / agak sakit", category: "Listening", mastered: false },
+  { word: "take a rain check", meaning: "menolak halus sekarang, ikut lain kali", category: "Listening", mastered: false },
+  { word: "put you through", meaning: "menyambungkan telepon", category: "Listening", mastered: false },
+  { word: "complimentary", meaning: "gratis / cuma-cuma (pakai huruf I)", category: "Listening & Reading", mastered: false },
+  { word: "complementary", meaning: "bersifat melengkapi / mendukung (pakai huruf E)", category: "Reading", mastered: false },
+  { word: "nevertheless", meaning: "namun demikian / meskipun begitu", category: "Structure & Reading", mastered: false },
+  { word: "furthermore", meaning: "selain itu / lebih lanjut", category: "Structure & Reading", mastered: false },
+  { word: "due to", meaning: "karena / disebabkan oleh (+ benda)", category: "Listening & Structure", mastered: false },
+  { word: "despite", meaning: "meskipun (+ benda, tanpa kata kerja)", category: "Structure & Reading", mastered: false },
+  { word: "rarely", meaning: "jarang sekali", category: "Structure", mastered: false },
+  { word: "thrive", meaning: "tumbuh subur / berkembang baik", category: "Reading", mastered: false },
+  { word: "severe", meaning: "parah / hebat", category: "Reading & Structure", mastered: false },
+  { word: "outperforms", meaning: "mengungguli / melebihi kinerjanya", category: "Reading", mastered: false }
+];

@@ -1,0 +1,791 @@
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import {
+  loadState,
+  saveState,
+  normalizeState,
+  loadAuthSession,
+  saveAuthSession
+} from "./lib/storage.js";
+import {
+  getFallbackMeta,
+  fetchMeta,
+  fetchDictionary,
+  fetchQuizBundle,
+  fetchQuestionsByIds,
+  sendAttempts,
+  fetchMyProfile,
+  syncProfileState,
+  logoutProfile
+} from "./lib/api.js";
+import { calcUseptScore, clampTargetScore } from "./lib/scoring.js";
+import { stopSpeaking } from "./lib/speech.js";
+import Navbar from "./components/Navbar.jsx";
+import TargetModal from "./components/TargetModal.jsx";
+import ProfileModal from "./components/ProfileModal.jsx";
+import AiChatDrawer from "./components/AiChatDrawer.jsx";
+import PracticeHome from "./components/PracticeHome.jsx";
+import QuizWorkspace from "./components/QuizWorkspace.jsx";
+import SessionClosing from "./components/SessionClosing.jsx";
+import EvaluationSheet from "./components/EvaluationSheet.jsx";
+import VocabView from "./components/VocabView.jsx";
+import MistakeNotebook from "./components/MistakeNotebook.jsx";
+import ReferenceView from "./components/ReferenceView.jsx";
+
+const TOPIC_LABELS = {
+  mixed: "Latihan Campuran",
+  structure: "Melengkapi Kalimat",
+  written: "Cari Kata Salah",
+  listening: "Mendengarkan",
+  reading: "Pemahaman Bacaan",
+  tryout: "Simulasi Tryout",
+  wrong: "Ulangi Soal Salah"
+};
+
+function getOrCreateClientId() {
+  try {
+    let cid = localStorage.getItem("usept_client_id");
+    if (!cid) {
+      cid = "u_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      localStorage.setItem("usept_client_id", cid);
+    }
+    return cid;
+  } catch {
+    return "anon";
+  }
+}
+
+export default function App() {
+  const [auth, setAuth] = useState(() => loadAuthSession());
+  const [state, setState] = useState(() => loadState(loadAuthSession()?.username || null));
+  const [syncStatus, setSyncStatus] = useState(() => (loadAuthSession()?.token ? "saved" : "idle"));
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [meta, setMeta] = useState(() => getFallbackMeta());
+  const [dictionary, setDictionary] = useState([]);
+  const [activeView, setActiveView] = useState("practice");
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
+  const [loadingQuiz, setLoadingQuiz] = useState(false);
+  const [session, setSession] = useState(null);
+  const [evalResult, setEvalResult] = useState(null);
+  const [mistakeItems, setMistakeItems] = useState([]);
+  const [toast, setToast] = useState("");
+  const clientId = useMemo(() => getOrCreateClientId(), []);
+
+  // Guards to avoid echoing initial server hydration back as an immediate PUT
+  const hydratingProfileRef = useRef(Boolean(loadAuthSession()?.token));
+  const skipNextSyncRef = useRef(false);
+
+  // Pull latest server profile on startup when user has a saved session token
+  useEffect(() => {
+    const token = auth?.token;
+    if (!token) {
+      hydratingProfileRef.current = false;
+      return;
+    }
+    let alive = true;
+    hydratingProfileRef.current = true;
+    fetchMyProfile(token)
+      .then((res) => {
+        if (!alive) return;
+        const fresh = normalizeState(res.state);
+        skipNextSyncRef.current = true;
+        saveState(fresh, res.user.username);
+        setState(fresh);
+        const updatedAuth = {
+          token,
+          username: res.user.username,
+          updatedAt: res.user.updatedAt
+        };
+        saveAuthSession(updatedAuth);
+        setAuth(updatedAuth);
+        setSyncStatus("saved");
+      })
+      .catch((err) => {
+        if (!alive) return;
+        if (err?.status === 401) {
+          saveAuthSession(null);
+          setAuth(null);
+          setState(loadState(null));
+          setSyncStatus("idle");
+          setToast("Sesi profil berakhir, silakan masuk kembali.");
+        } else {
+          setSyncStatus("offline");
+        }
+      })
+      .finally(() => {
+        if (alive) hydratingProfileRef.current = false;
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Load lightweight metadata + dictionary from Backend API
+  useEffect(() => {
+    let alive = true;
+    Promise.all([fetchMeta(), fetchDictionary()]).then(([m, dict]) => {
+      if (!alive) return;
+      setMeta(m);
+      setDictionary(dict);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Hydrate Mistake Notebook items from Backend API when user opens Catatan
+  const mistakeAndNoteIds = useMemo(() => {
+    const ids = new Set();
+    for (const [id, st] of Object.entries(state.questionStats)) {
+      if (st?.lastCorrect === false) ids.add(id);
+    }
+    for (const [id, txt] of Object.entries(state.personalNotes)) {
+      if (String(txt || "").trim()) ids.add(id);
+    }
+    return Array.from(ids);
+  }, [state.questionStats, state.personalNotes]);
+
+  useEffect(() => {
+    if (activeView !== "mistakes") return;
+    let alive = true;
+    fetchQuestionsByIds(mistakeAndNoteIds).then((bundle) => {
+      if (alive) setMistakeItems(bundle.questions || []);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeView, mistakeAndNoteIds]);
+
+  const globalDictMap = useMemo(() => {
+    const map = new Map();
+    for (const entry of dictionary) {
+      if (!entry?.word || !entry?.meaning) continue;
+      const parts = entry.word
+        .split("/")
+        .map((p) => p.replace(/\(.*?\)/g, "").trim())
+        .filter(Boolean);
+      for (const part of parts) {
+        const key = part.toLowerCase();
+        if (key.length >= 3 && !map.has(key)) {
+          map.set(key, { word: part, meaning: entry.meaning });
+        }
+      }
+    }
+    return map;
+  }, [dictionary]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", state.theme === "dark");
+    saveState(state, auth?.username || null);
+
+    if (!auth?.token || hydratingProfileRef.current) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+
+    setSyncStatus("saving");
+    const timer = setTimeout(() => {
+      syncProfileState(auth.token, state)
+        .then((res) => {
+          setSyncStatus("saved");
+          setAuth((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev, updatedAt: res.updatedAt || new Date().toISOString() };
+            saveAuthSession(next);
+            return next;
+          });
+        })
+        .catch((err) => {
+          if (err?.status === 401) {
+            saveAuthSession(null);
+            setAuth(null);
+            setSyncStatus("idle");
+            setToast("Sesi profil berakhir, silakan masuk kembali.");
+          } else {
+            setSyncStatus("offline");
+          }
+        });
+    }, 550);
+
+    return () => clearTimeout(timer);
+  }, [state, auth?.token, auth?.username]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(""), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const showToast = useCallback((msg) => setToast(msg), []);
+
+  const wrongIds = useMemo(
+    () => Object.keys(state.questionStats).filter((id) => state.questionStats[id]?.lastCorrect === false),
+    [state.questionStats]
+  );
+
+  const doneCount = useMemo(() => Object.keys(state.questionStats).length, [state.questionStats]);
+
+  // Estimate USEPT score from tracked per-section stats stored on questionStats
+  const estScore = useMemo(() => {
+    const entries = Object.values(state.questionStats);
+    if (entries.length === 0) return null;
+
+    const bucket = (secs, fallback) => {
+      let att = 0;
+      let ok = 0;
+      for (const st of entries) {
+        if (st.section && secs.includes(st.section)) {
+          att += st.attempts || 0;
+          ok += st.correct || 0;
+        }
+      }
+      return att > 0 ? ok / att : fallback;
+    };
+
+    const pL = bucket(["listening"], 0.48);
+    const pS = bucket(["structure", "written"], 0.45);
+    const pR = bucket(["reading"], 0.55);
+    return calcUseptScore(Math.round(pL * 50), Math.round(pS * 40), Math.round(pR * 50)).total;
+  }, [state.questionStats]);
+
+  const isWordSaved = useCallback(
+    (word) => {
+      const needle = String(word || "").trim().toLowerCase();
+      return state.vocab.some((v) => v.word.trim().toLowerCase() === needle);
+    },
+    [state.vocab]
+  );
+
+  const handleSaveWord = useCallback(
+    (word, meaning, category = "Umum") => {
+      const cleanW = String(word || "").trim();
+      const cleanM = String(meaning || "").trim();
+      if (!cleanW || !cleanM) return false;
+      if (isWordSaved(cleanW)) {
+        showToast(`"${cleanW}" sudah ada di kosakata`);
+        return false;
+      }
+      setState((prev) => ({
+        ...prev,
+        vocab: [
+          {
+            id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            word: cleanW,
+            meaning: cleanM,
+            category,
+            mastered: false
+          },
+          ...prev.vocab
+        ]
+      }));
+      showToast(`"${cleanW}" disimpan ke Buku Kosakata`);
+      return true;
+    },
+    [isWordSaved, showToast]
+  );
+
+  const handleToggleMastered = useCallback((id) => {
+    setState((prev) => ({
+      ...prev,
+      vocab: prev.vocab.map((v) => (v.id === id ? { ...v, mastered: !v.mastered } : v))
+    }));
+  }, []);
+
+  const handleDeleteWord = useCallback((id) => {
+    setState((prev) => ({
+      ...prev,
+      vocab: prev.vocab.filter((v) => v.id !== id)
+    }));
+  }, []);
+
+  const handleChangeTargetScore = useCallback((nextVal) => {
+    const clean = clampTargetScore(nextVal);
+    setState((prev) => ({ ...prev, targetScore: clean }));
+  }, []);
+
+  const handleSavePersonalNote = useCallback((qid, text) => {
+    setState((prev) => ({
+      ...prev,
+      personalNotes: { ...prev.personalNotes, [qid]: text }
+    }));
+  }, []);
+
+  const finalizeSession = useCallback(
+    (activeSess) => {
+      if (!activeSess) return;
+      stopSpeaking();
+
+      const { questions, tracks, passages, answers, label, topic, config, startedAt } = activeSess;
+      const correctLocal = questions.filter((q) => answers[q.id] === q.answer).length;
+
+      let bestStreak = 0;
+      let curStreak = 0;
+      for (const q of questions) {
+        if (answers[q.id] === q.answer) {
+          curStreak += 1;
+          if (curStreak > bestStreak) bestStreak = curStreak;
+        } else {
+          curStreak = 0;
+        }
+      }
+      const durationSec = Math.max(1, Math.round((Date.now() - (startedAt || Date.now())) / 1000));
+
+      let estLocal = null;
+      if (topic === "tryout") {
+        const countSec = (secs) => {
+          const sub = questions.filter((q) => secs.includes(q.section));
+          const ok = sub.filter((q) => answers[q.id] === q.answer).length;
+          return sub.length ? ok / sub.length : 0;
+        };
+        estLocal = calcUseptScore(
+          Math.round(countSec(["listening"]) * 50),
+          Math.round(countSec(["structure", "written"]) * 40),
+          Math.round(countSec(["reading"]) * 50)
+        ).total;
+      }
+
+      const attemptPayload = questions.map((q) => ({
+        questionId: q.id,
+        selectedAnswer: answers[q.id] || null,
+        isCorrect: answers[q.id] === q.answer
+      }));
+      sendAttempts(auth?.username || clientId, attemptPayload);
+
+      setState((prev) => {
+        const nextStats = { ...prev.questionStats };
+        for (const q of questions) {
+          const userAns = answers[q.id] || null;
+          const isRight = userAns === q.answer;
+          const cur = nextStats[q.id] || { attempts: 0, correct: 0, lastCorrect: false, section: q.section };
+          nextStats[q.id] = {
+            attempts: cur.attempts + 1,
+            correct: cur.correct + (isRight ? 1 : 0),
+            lastCorrect: isRight,
+            section: q.section
+          };
+        }
+
+        const dateStr = new Date().toLocaleString("id-ID", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+
+        return {
+          ...prev,
+          questionStats: nextStats,
+          history: [
+            ...prev.history,
+            { label, date: dateStr, correct: correctLocal, total: questions.length, estScore: estLocal }
+          ]
+        };
+      });
+
+      setEvalResult({
+        stage: "closing",
+        focusQuestionId: null,
+        label,
+        config: config || { studyMode: "learn", topic: topic || "mixed", count: questions.length, difficulty: "all" },
+        questions,
+        tracks: tracks || {},
+        passages: passages || {},
+        answers,
+        correctCount: correctLocal,
+        estScore: estLocal,
+        durationSec,
+        bestStreak
+      });
+      setSession(null);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [auth?.username, clientId]
+  );
+
+  function handleAuthSuccess({ token, user, state: serverState, mode }) {
+    const nextAuth = {
+      token,
+      username: user.username,
+      updatedAt: user.updatedAt
+    };
+    const nextState = normalizeState(serverState);
+    hydratingProfileRef.current = false;
+    skipNextSyncRef.current = true;
+    saveAuthSession(nextAuth);
+    saveState(nextState, user.username);
+    setAuth(nextAuth);
+    setState(nextState);
+    setSyncStatus("saved");
+    setEvalResult(null);
+    setProfileModalOpen(false);
+    showToast(
+      mode === "register"
+        ? `Profil @${user.username} siap & progres tersimpan!`
+        : `Selamat datang kembali, @${user.username}!`
+    );
+  }
+
+  async function handleManualSync() {
+    if (!auth?.token) return;
+    setSyncStatus("saving");
+    try {
+      const res = await syncProfileState(auth.token, state);
+      const next = { ...auth, updatedAt: res.updatedAt || new Date().toISOString() };
+      saveAuthSession(next);
+      setAuth(next);
+      setSyncStatus("saved");
+      showToast("Progres tersinkron ke server");
+    } catch {
+      setSyncStatus("offline");
+      showToast("Gagal sinkron, progres tetap aman di perangkat ini");
+    }
+  }
+
+  async function handleLogout() {
+    if (auth?.token) {
+      await syncProfileState(auth.token, state).catch(() => {});
+      await logoutProfile(auth.token);
+    }
+    saveAuthSession(null);
+    setAuth(null);
+    setSyncStatus("idle");
+    setEvalResult(null);
+    setState(loadState(null));
+    setProfileModalOpen(false);
+    showToast("Berhasil keluar. Progres akunmu tetap aman.");
+  }
+
+  const timerRunning = Boolean(session && session.remainingSec !== null && session.remainingSec > 0);
+  const timerExpired = Boolean(session && session.remainingSec !== null && session.remainingSec <= 0);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => {
+      setSession((prev) => {
+        if (!prev || prev.remainingSec === null || prev.remainingSec <= 0) return prev;
+        return { ...prev, remainingSec: prev.remainingSec - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning]);
+
+  useEffect(() => {
+    if (!timerExpired || !session) return;
+    showToast("Waktu habis — menampilkan hasil latihan");
+    finalizeSession(session);
+  }, [timerExpired, session, finalizeSession, showToast]);
+
+  async function startPractice({ studyMode, topic, count = 5, difficulty = "all" }) {
+    setLoadingQuiz(true);
+    try {
+      const seenIds = Object.keys(state.questionStats);
+      const bundle = await fetchQuizBundle({
+        topic,
+        count,
+        difficulty,
+        excludeIds: seenIds,
+        includeIds: topic === "wrong" ? wrongIds : [],
+        stats: state.questionStats
+      });
+
+      if (!bundle.questions || bundle.questions.length === 0) {
+        showToast(topic === "wrong" ? "Semua soal salah sudah beres!" : "Soal tidak ditemukan untuk pilihan ini.");
+        return;
+      }
+
+      stopSpeaking();
+      const baseLabel =
+        topic === "tryout"
+          ? bundle.questions.length >= 30
+            ? "Simulasi Penuh 40 Soal"
+            : "Mini-Tryout 15 Soal"
+          : TOPIC_LABELS[topic] || "Latihan";
+
+      const durationSec =
+        studyMode === "exam"
+          ? topic === "tryout" && bundle.questions.length >= 30
+            ? 35 * 60
+            : Math.max(5, bundle.questions.length) * 60
+          : null;
+
+      setEvalResult(null);
+      setActiveView("practice");
+      setSession({
+        studyMode,
+        topic,
+        config: { studyMode, topic, count, difficulty },
+        startedAt: Date.now(),
+        label: baseLabel,
+        questions: bundle.questions,
+        tracks: bundle.tracks || {},
+        passages: bundle.passages || {},
+        answers: {},
+        index: 0,
+        trackPlays: {},
+        remainingSec: durationSec
+      });
+      window.scrollTo({ top: 0 });
+    } finally {
+      setLoadingQuiz(false);
+    }
+  }
+
+  function retrySessionMistakes(res) {
+    if (!res) return;
+    const missed = (res.questions || []).filter((q) => res.answers?.[q.id] !== q.answer);
+    if (missed.length === 0) return;
+    stopSpeaking();
+    setEvalResult(null);
+    setActiveView("practice");
+    setSession({
+      studyMode: "learn",
+      topic: "wrong",
+      config: res.config || { studyMode: "learn", topic: "mixed", count: 5, difficulty: "all" },
+      startedAt: Date.now(),
+      label: `Ulangi yang Salah (${missed.length} soal)`,
+      questions: missed,
+      tracks: res.tracks || {},
+      passages: res.passages || {},
+      answers: {},
+      index: 0,
+      trackPlays: {},
+      remainingSec: null
+    });
+    window.scrollTo({ top: 0 });
+  }
+
+  function handleAnswer(qId, letter) {
+    setSession((prev) => {
+      if (!prev) return prev;
+      return { ...prev, answers: { ...prev.answers, [qId]: letter } };
+    });
+  }
+
+  function handleChangeIndex(nextIdx) {
+    stopSpeaking();
+    setSession((prev) => (prev ? { ...prev, index: nextIdx } : prev));
+  }
+
+  function handleTrackPlayed(trackId) {
+    setSession((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        trackPlays: { ...prev.trackPlays, [trackId]: (prev.trackPlays[trackId] || 0) + 1 }
+      };
+    });
+  }
+
+  if (session) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink)]">
+        <QuizWorkspace
+          session={session}
+          tracks={session.tracks}
+          passages={session.passages}
+          globalDictMap={globalDictMap}
+          authToken={auth?.token || null}
+          clientId={clientId}
+          personalNotes={state.personalNotes}
+          onSavePersonalNote={handleSavePersonalNote}
+          isWordSaved={isWordSaved}
+          onSaveWord={handleSaveWord}
+          onAnswer={handleAnswer}
+          onChangeIndex={handleChangeIndex}
+          onTrackPlayed={handleTrackPlayed}
+          onFinish={() => finalizeSession(session)}
+          onExit={() => {
+            stopSpeaking();
+            setSession(null);
+          }}
+        />
+        {toast && (
+          <div className="fixed right-5 bottom-5 z-50 rounded-xl bg-[var(--ink)] px-4 py-2.5 text-xs font-semibold text-[var(--bg-canvas)] shadow-lg">
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink)]">
+      <Navbar
+        activeView={activeView}
+        onSelectView={(view) => {
+          stopSpeaking();
+          setEvalResult(null);
+          setActiveView(view);
+        }}
+        targetScore={state.targetScore || 400}
+        onOpenTargetModal={() => setTargetModalOpen(true)}
+        onOpenAiDrawer={() => setAiDrawerOpen(true)}
+        auth={auth}
+        syncStatus={syncStatus}
+        onOpenProfileModal={() => setProfileModalOpen(true)}
+        vocabCount={state.vocab.length}
+        mistakeCount={wrongIds.length}
+        theme={state.theme}
+        onToggleTheme={() =>
+          setState((prev) => ({ ...prev, theme: prev.theme === "dark" ? "light" : "dark" }))
+        }
+      />
+
+      <main className={activeView === "practice" && (!evalResult || evalResult.stage === "closing") ? "" : "pb-16"}>
+        {activeView === "practice" &&
+          (evalResult ? (
+            evalResult.stage === "closing" ? (
+              <SessionClosing
+                result={evalResult}
+                globalEstScore={estScore}
+                targetScore={state.targetScore || 400}
+                loadingQuiz={loadingQuiz}
+                onOpenReview={(qid) => {
+                  setEvalResult((prev) =>
+                    prev ? { ...prev, stage: "review", focusQuestionId: qid || null } : null
+                  );
+                  if (!qid) window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                onPlayAgain={() =>
+                  startPractice(
+                    evalResult.config || {
+                      studyMode: "learn",
+                      topic: "mixed",
+                      count: 5,
+                      difficulty: "all"
+                    }
+                  )
+                }
+                onRetryMistakes={() => retrySessionMistakes(evalResult)}
+                onGoHome={() => {
+                  setEvalResult(null);
+                  window.scrollTo({ top: 0 });
+                }}
+              />
+            ) : (
+              <EvaluationSheet
+                result={evalResult}
+                tracks={evalResult.tracks || {}}
+                globalDictMap={globalDictMap}
+                targetScore={state.targetScore || 400}
+                loadingQuiz={loadingQuiz}
+                personalNotes={state.personalNotes}
+                onSavePersonalNote={handleSavePersonalNote}
+                isWordSaved={isWordSaved}
+                onSaveWord={handleSaveWord}
+                onBackToSummary={() => {
+                  setEvalResult((prev) =>
+                    prev ? { ...prev, stage: "closing", focusQuestionId: null } : null
+                  );
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                onPlayAgain={() =>
+                  startPractice(
+                    evalResult.config || {
+                      studyMode: "learn",
+                      topic: "mixed",
+                      count: 5,
+                      difficulty: "all"
+                    }
+                  )
+                }
+                onNewSession={() => {
+                  setEvalResult(null);
+                  window.scrollTo({ top: 0 });
+                }}
+              />
+            )
+          ) : (
+            <PracticeHome
+              meta={meta}
+              doneCount={doneCount}
+              estScore={estScore}
+              targetScore={state.targetScore || 400}
+              wrongCount={wrongIds.length}
+              history={state.history}
+              loadingQuiz={loadingQuiz}
+              onOpenTargetModal={() => setTargetModalOpen(true)}
+              onStart={startPractice}
+            />
+          ))}
+
+        {activeView === "vocab" && (
+          <VocabView
+            vocab={state.vocab}
+            dictionary={dictionary}
+            onAddWord={handleSaveWord}
+            onToggleMastered={handleToggleMastered}
+            onDeleteWord={handleDeleteWord}
+          />
+        )}
+
+        {activeView === "mistakes" && (
+          <MistakeNotebook
+            questions={mistakeItems}
+            globalDictMap={globalDictMap}
+            questionStats={state.questionStats}
+            personalNotes={state.personalNotes}
+            onSavePersonalNote={handleSavePersonalNote}
+            isWordSaved={isWordSaved}
+            onSaveWord={handleSaveWord}
+            onRetryWrong={() =>
+              startPractice({
+                studyMode: "learn",
+                topic: "wrong",
+                count: 20,
+                difficulty: "all"
+              })
+            }
+          />
+        )}
+
+        {activeView === "reference" && (
+          <ReferenceView
+            manifest={meta}
+            targetScore={state.targetScore || 400}
+            onChangeTargetScore={handleChangeTargetScore}
+            onResetProgress={() => {
+              setState((prev) => ({ ...prev, questionStats: {}, history: [] }));
+              showToast("Riwayat nilai berhasil direset");
+            }}
+          />
+        )}
+      </main>
+
+      <TargetModal
+        open={targetModalOpen}
+        targetScore={state.targetScore || 400}
+        onChangeTargetScore={handleChangeTargetScore}
+        onClose={() => setTargetModalOpen(false)}
+      />
+
+      <ProfileModal
+        open={profileModalOpen}
+        auth={auth}
+        syncStatus={syncStatus}
+        currentState={state}
+        doneCount={doneCount}
+        vocabCount={state.vocab.length}
+        targetScore={state.targetScore || 400}
+        onAuthSuccess={handleAuthSuccess}
+        onManualSync={handleManualSync}
+        onLogout={handleLogout}
+        onClose={() => setProfileModalOpen(false)}
+      />
+
+      <AiChatDrawer
+        open={aiDrawerOpen}
+        authToken={auth?.token || null}
+        clientId={clientId}
+        onClose={() => setAiDrawerOpen(false)}
+      />
+
+      {toast && (
+        <div className="no-print fixed right-5 bottom-5 z-50 rounded-xl bg-[var(--ink)] px-4 py-2.5 text-xs font-semibold text-[var(--bg-canvas)] shadow-lg">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

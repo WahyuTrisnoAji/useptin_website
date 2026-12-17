@@ -1,0 +1,9 @@
+node_modules/
+dist/
+media/
+.env
+database/*.jsonl
+database/users.db
+database/users.db.tmp
+data-pipeline/__pycache__/
+.DS_Store
