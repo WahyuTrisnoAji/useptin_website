@@ -13,6 +13,7 @@
     "corpus:verify": "python data-pipeline/verify_corpus.py"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "lucide-react": "^0.468.0",

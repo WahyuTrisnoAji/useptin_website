@@ -1,32 +1,5 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_DIR = path.resolve(__dirname, "..");
-
-/**
- * Minimal zero-dependency .env loader (does not overwrite existing process.env).
- */
-export function loadEnvFile() {
-  const envPath = path.join(ROOT_DIR, ".env");
-  if (!fs.existsSync(envPath)) return;
-  const raw = fs.readFileSync(envPath, "utf8");
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    let val = trimmed.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    if (key && !process.env[key]) {
-      process.env[key] = val;
-    }
-  }
-}
+import { loadEnvFile } from "./env.js";
+import { getStoredAiUsage, incrementStoredAiUsage } from "./userStore.js";
 
 loadEnvFile();
 
@@ -43,16 +16,24 @@ const FALLBACK_MODELS = [
 
 const DAILY_LIMIT = Math.max(5, Math.min(200, Number(process.env.AI_DAILY_LIMIT) || 25));
 
-// In-memory daily quota tracker keyed by "YYYY-MM-DD::actorKey"
+// In-memory fallback quota tracker keyed by "YYYY-MM-DD::actorKey"
 const quotaMap = new Map();
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function getQuotaStatus(actorKey) {
-  const bucket = `${todayKey()}::${actorKey || "anon"}`;
-  const used = quotaMap.get(bucket) || 0;
+export async function getQuotaStatus(actorKey) {
+  const day = todayKey();
+  const bucket = `${day}::${actorKey || "anon"}`;
+  let used = quotaMap.get(bucket) || 0;
+  try {
+    const stored = await getStoredAiUsage(bucket);
+    used = Math.max(used, stored);
+    quotaMap.set(bucket, used);
+  } catch {
+    // Graceful fallback to in-memory counter
+  }
   return {
     used,
     limit: DAILY_LIMIT,
@@ -60,14 +41,18 @@ export function getQuotaStatus(actorKey) {
   };
 }
 
-function consumeQuota(actorKey) {
+async function consumeQuota(actorKey) {
   const day = todayKey();
-  // Opportunistic cleanup of old days
   for (const k of quotaMap.keys()) {
     if (!k.startsWith(day + "::")) quotaMap.delete(k);
   }
   const bucket = `${day}::${actorKey || "anon"}`;
-  const used = (quotaMap.get(bucket) || 0) + 1;
+  let used = (quotaMap.get(bucket) || 0) + 1;
+  try {
+    used = await incrementStoredAiUsage(bucket, `${day}::`);
+  } catch {
+    // Graceful fallback to in-memory counter
+  }
   quotaMap.set(bucket, used);
   return {
     used,
@@ -76,14 +61,14 @@ function consumeQuota(actorKey) {
   };
 }
 
-export function getAiConfigStatus(actorKey = "anon") {
-  loadEnvFile();
+export async function getAiConfigStatus(actorKey = "anon") {
+  loadEnvFile(true);
   const hasKey = Boolean((process.env.GEMINI_API_KEY || "").trim());
   return {
     configured: hasKey,
     provider: "Google Gemini",
     model: process.env.GEMINI_MODEL || DEFAULT_MODEL,
-    quota: getQuotaStatus(actorKey)
+    quota: await getQuotaStatus(actorKey)
   };
 }
 
@@ -157,13 +142,13 @@ async function callGeminiModel(apiKey, modelName, systemText, contents) {
 }
 
 export async function askAiTutor({ actorKey, message, history = [], questionContext = null }) {
-  loadEnvFile();
+  loadEnvFile(true);
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     return {
       status: 503,
       error:
-        "Tutor AI belum diaktifkan oleh admin (GEMINI_API_KEY belum diisi di file .env server)."
+        "Tutor AI belum diaktifkan oleh admin (GEMINI_API_KEY belum diisi di Environment Variables / file .env)."
     };
   }
 
@@ -175,7 +160,7 @@ export async function askAiTutor({ actorKey, message, history = [], questionCont
     return { status: 400, error: "Pertanyaan terlalu panjang (maksimal 600 karakter)." };
   }
 
-  const beforeQuota = getQuotaStatus(actorKey);
+  const beforeQuota = await getQuotaStatus(actorKey);
   if (beforeQuota.remaining <= 0) {
     return {
       status: 429,
@@ -222,7 +207,7 @@ export async function askAiTutor({ actorKey, message, history = [], questionCont
         };
       }
 
-      const afterQuota = consumeQuota(actorKey);
+      const afterQuota = await consumeQuota(actorKey);
       return {
         status: 200,
         data: {
@@ -252,7 +237,7 @@ export async function askAiTutor({ actorKey, message, history = [], questionCont
   if (lastStatus === 401 || lastStatus === 403) {
     return {
       status: 502,
-      error: "GEMINI_API_KEY di server tidak valid atau ditolak. Periksa kembali key di .env."
+      error: "GEMINI_API_KEY di server tidak valid atau ditolak. Periksa kembali key di Environment Variables / .env."
     };
   }
 

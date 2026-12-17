@@ -1,93 +1,165 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import crypto from "crypto";
-import { fileURLToPath } from "url";
-import initSqlJs from "sql.js";
+import { createClient } from "@libsql/client/web";
+import { ROOT_DIR, loadEnvFile } from "./env.js";
+import { getSqlJs } from "./db.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_DIR = path.resolve(__dirname, "..");
-
-// Stored in a dedicated SQLite file separate from usept_corpus.db
-// so rebuilding the question bank can NEVER touch user profiles or progress.
-export const USERS_DB_PATH =
-  process.env.USERS_DB_PATH || path.join(ROOT_DIR, "database", "users.db");
+loadEnvFile();
 
 const SESSION_TTL_DAYS = 90;
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,23}$/;
 const PIN_RE = /^\d{4,6}$/;
 
-let usersDb = null;
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    pin_salt TEXT NOT NULL,
+    pin_hash TEXT NOT NULL,
+    state_json TEXT NOT NULL DEFAULT '{}',
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id)`,
+  `CREATE TABLE IF NOT EXISTS ai_daily_usage (
+    bucket TEXT PRIMARY KEY,
+    used INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  )`
+];
+
+let storePromise = null;
+
+function resolveLocalUsersDbPath() {
+  if (process.env.USERS_DB_PATH) return process.env.USERS_DB_PATH;
+  if (process.env.VERCEL || process.env.READ_ONLY_FS === "1") {
+    return path.join(os.tmpdir(), "useptin-users.db");
+  }
+  return path.join(ROOT_DIR, "database", "users.db");
+}
+
+export function getStorageMode() {
+  loadEnvFile();
+  if ((process.env.TURSO_DATABASE_URL || "").trim()) return "turso";
+  if (process.env.VERCEL || process.env.READ_ONLY_FS === "1") return "ephemeral-tmp";
+  return "local-sqlite";
+}
 
 function ensureDir(filePath) {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-function queryAll(db, sql, params = []) {
-  const stmt = db.prepare(sql);
-  stmt.bind(params);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
+function createTursoAdapter() {
+  const url = (process.env.TURSO_DATABASE_URL || "").trim();
+  const authToken = (process.env.TURSO_AUTH_TOKEN || "").trim() || undefined;
+  const client = createClient({ url, authToken });
+
+  return {
+    mode: "turso",
+    async init() {
+      for (const sql of SCHEMA_STATEMENTS) {
+        await client.execute(sql);
+      }
+    },
+    async queryAll(sql, params = []) {
+      const res = await client.execute({ sql, args: params });
+      return (res.rows || []).map((row) => ({ ...row }));
+    },
+    async queryOne(sql, params = []) {
+      const rows = await this.queryAll(sql, params);
+      return rows[0] || null;
+    },
+    async run(sql, params = []) {
+      await client.execute({ sql, args: params });
+    },
+    async persist() {
+      // Turso persists remotely on every execute
+    }
+  };
+}
+
+function createLocalSqliteAdapter() {
+  const dbPath = resolveLocalUsersDbPath();
+  const mode = process.env.VERCEL || process.env.READ_ONLY_FS === "1" ? "ephemeral-tmp" : "local-sqlite";
+  let db = null;
+
+  function persistSync() {
+    ensureDir(dbPath);
+    const data = db.export();
+    const tmpPath = `${dbPath}.tmp`;
+    fs.writeFileSync(tmpPath, Buffer.from(data));
+    fs.renameSync(tmpPath, dbPath);
   }
-  stmt.free();
-  return rows;
-}
 
-function queryOne(db, sql, params = []) {
-  return queryAll(db, sql, params)[0] || null;
-}
-
-function persistDb(db) {
-  ensureDir(USERS_DB_PATH);
-  const data = db.export();
-  const tmpPath = `${USERS_DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, Buffer.from(data));
-  fs.renameSync(tmpPath, USERS_DB_PATH);
+  return {
+    mode,
+    async init() {
+      const SQL = await getSqlJs();
+      ensureDir(dbPath);
+      if (fs.existsSync(dbPath)) {
+        const buf = fs.readFileSync(dbPath);
+        db = new SQL.Database(buf);
+      } else {
+        db = new SQL.Database();
+      }
+      db.run("PRAGMA foreign_keys = ON;");
+      for (const sql of SCHEMA_STATEMENTS) {
+        db.run(sql);
+      }
+      if (!fs.existsSync(dbPath)) {
+        persistSync();
+      }
+    },
+    async queryAll(sql, params = []) {
+      const stmt = db.prepare(sql);
+      stmt.bind(params);
+      const rows = [];
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject());
+      }
+      stmt.free();
+      return rows;
+    },
+    async queryOne(sql, params = []) {
+      const rows = await this.queryAll(sql, params);
+      return rows[0] || null;
+    },
+    async run(sql, params = []) {
+      db.run(sql, params);
+    },
+    async persist() {
+      persistSync();
+    }
+  };
 }
 
 export async function getUsersDb() {
-  if (usersDb) return usersDb;
-  const SQL = await initSqlJs();
-  ensureDir(USERS_DB_PATH);
+  if (!storePromise) {
+    loadEnvFile();
+    const adapter = (process.env.TURSO_DATABASE_URL || "").trim()
+      ? createTursoAdapter()
+      : createLocalSqliteAdapter();
 
-  if (fs.existsSync(USERS_DB_PATH)) {
-    const buf = fs.readFileSync(USERS_DB_PATH);
-    usersDb = new SQL.Database(buf);
-  } else {
-    usersDb = new SQL.Database();
+    storePromise = adapter
+      .init()
+      .then(() => adapter)
+      .catch((err) => {
+        storePromise = null;
+        throw err;
+      });
   }
-
-  usersDb.run(`
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      username TEXT NOT NULL UNIQUE,
-      display_name TEXT NOT NULL,
-      pin_salt TEXT NOT NULL,
-      pin_hash TEXT NOT NULL,
-      state_json TEXT NOT NULL DEFAULT '{}',
-      revision INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS user_sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      created_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
-  `);
-
-  if (!fs.existsSync(USERS_DB_PATH)) {
-    persistDb(usersDb);
-  }
-
-  return usersDb;
+  return storePromise;
 }
 
 export function normalizeUsername(raw) {
@@ -134,15 +206,15 @@ function sha256(str) {
   return crypto.createHash("sha256").update(str).digest("hex");
 }
 
-function createSessionToken(db, userId) {
+async function createSessionToken(store, userId) {
   const rawToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = sha256(rawToken);
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
 
   // Clean expired sessions opportunistically
-  db.run("DELETE FROM user_sessions WHERE expires_at < ?", [now.toISOString()]);
-  db.run(
+  await store.run("DELETE FROM user_sessions WHERE expires_at < ?", [now.toISOString()]);
+  await store.run(
     "INSERT INTO user_sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
     [tokenHash, userId, now.toISOString(), expires.toISOString()]
   );
@@ -154,7 +226,7 @@ function sanitizeStatePayload(rawState) {
   if (!rawState || typeof rawState !== "object" || Array.isArray(rawState)) {
     return {};
   }
-  const clean = {
+  return {
     theme: rawState.theme === "dark" ? "dark" : "light",
     targetScore: Math.max(330, Math.min(650, Math.round(Number(rawState.targetScore) || 400))),
     questionStats:
@@ -168,15 +240,20 @@ function sanitizeStatePayload(rawState) {
     history: Array.isArray(rawState.history) ? rawState.history.slice(-200) : [],
     vocab: Array.isArray(rawState.vocab) ? rawState.vocab.slice(0, 1500) : []
   };
-  return clean;
+}
+
+function isUniqueConstraintError(err) {
+  const msg = String(err?.message || "");
+  const code = String(err?.code || "");
+  return /UNIQUE/i.test(msg) || /SQLITE_CONSTRAINT/i.test(code);
 }
 
 export async function registerUser({ username: rawUsername, pin: rawPin, initialState }) {
   const check = validateCredentials(rawUsername, rawPin);
   if (!check.ok) return { status: 400, error: check.error };
 
-  const db = await getUsersDb();
-  const existing = queryOne(db, "SELECT id FROM users WHERE username = ?", [check.username]);
+  const store = await getUsersDb();
+  const existing = await store.queryOne("SELECT id FROM users WHERE username = ?", [check.username]);
   if (existing) {
     return {
       status: 409,
@@ -189,14 +266,24 @@ export async function registerUser({ username: rawUsername, pin: rawPin, initial
   const now = new Date().toISOString();
   const stateObj = sanitizeStatePayload(initialState);
 
-  db.run(
-    `INSERT INTO users (id, username, display_name, pin_salt, pin_hash, state_json, revision, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-    [userId, check.username, check.username, salt, hash, JSON.stringify(stateObj), now, now]
-  );
+  try {
+    await store.run(
+      `INSERT INTO users (id, username, display_name, pin_salt, pin_hash, state_json, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [userId, check.username, check.username, salt, hash, JSON.stringify(stateObj), now, now]
+    );
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return {
+        status: 409,
+        error: `Username "@${check.username}" sudah dipakai. Pilih nama lain atau pindah ke tab Masuk.`
+      };
+    }
+    throw err;
+  }
 
-  const session = createSessionToken(db, userId);
-  persistDb(db);
+  const session = await createSessionToken(store, userId);
+  await store.persist();
 
   return {
     status: 201,
@@ -218,8 +305,8 @@ export async function loginUser({ username: rawUsername, pin: rawPin }) {
   const check = validateCredentials(rawUsername, rawPin);
   if (!check.ok) return { status: 400, error: check.error };
 
-  const db = await getUsersDb();
-  const row = queryOne(db, "SELECT * FROM users WHERE username = ?", [check.username]);
+  const store = await getUsersDb();
+  const row = await store.queryOne("SELECT * FROM users WHERE username = ?", [check.username]);
   if (!row) {
     return {
       status: 404,
@@ -227,19 +314,19 @@ export async function loginUser({ username: rawUsername, pin: rawPin }) {
     };
   }
 
-  if (!verifyPin(check.pin, row.pin_salt, row.pin_hash)) {
+  if (!verifyPin(check.pin, String(row.pin_salt), String(row.pin_hash))) {
     return {
       status: 401,
       error: `PIN salah untuk akun "@${check.username}".`
     };
   }
 
-  const session = createSessionToken(db, row.id);
-  persistDb(db);
+  const session = await createSessionToken(store, String(row.id));
+  await store.persist();
 
   let parsedState = {};
   try {
-    parsedState = JSON.parse(row.state_json || "{}");
+    parsedState = JSON.parse(String(row.state_json || "{}"));
   } catch {
     parsedState = {};
   }
@@ -250,10 +337,10 @@ export async function loginUser({ username: rawUsername, pin: rawPin }) {
       token: session.token,
       expiresAt: session.expiresAt,
       user: {
-        id: row.id,
-        username: row.username,
-        revision: row.revision,
-        updatedAt: row.updated_at
+        id: String(row.id),
+        username: String(row.username),
+        revision: Number(row.revision) || 1,
+        updatedAt: String(row.updated_at || "")
       },
       state: parsedState
     }
@@ -264,12 +351,11 @@ export async function resolveSessionUser(rawToken) {
   const token = String(rawToken || "").trim();
   if (!token) return null;
 
-  const db = await getUsersDb();
+  const store = await getUsersDb();
   const tokenHash = sha256(token);
   const now = new Date().toISOString();
 
-  const row = queryOne(
-    db,
+  const row = await store.queryOne(
     `SELECT u.id, u.username, u.state_json, u.revision, u.updated_at, s.expires_at
      FROM user_sessions s
      JOIN users u ON u.id = s.user_id
@@ -281,17 +367,17 @@ export async function resolveSessionUser(rawToken) {
 
   let parsedState = {};
   try {
-    parsedState = JSON.parse(row.state_json || "{}");
+    parsedState = JSON.parse(String(row.state_json || "{}"));
   } catch {
     parsedState = {};
   }
 
   return {
     user: {
-      id: row.id,
-      username: row.username,
-      revision: row.revision,
-      updatedAt: row.updated_at
+      id: String(row.id),
+      username: String(row.username),
+      revision: Number(row.revision) || 1,
+      updatedAt: String(row.updated_at || "")
     },
     state: parsedState
   };
@@ -301,16 +387,16 @@ export async function syncUserState(rawToken, nextState) {
   const resolved = await resolveSessionUser(rawToken);
   if (!resolved) return { status: 401, error: "Sesi tidak valid atau sudah berakhir." };
 
-  const db = await getUsersDb();
+  const store = await getUsersDb();
   const cleanState = sanitizeStatePayload(nextState);
   const now = new Date().toISOString();
   const nextRev = (resolved.user.revision || 1) + 1;
 
-  db.run(
+  await store.run(
     "UPDATE users SET state_json = ?, revision = ?, updated_at = ? WHERE id = ?",
     [JSON.stringify(cleanState), nextRev, now, resolved.user.id]
   );
-  persistDb(db);
+  await store.persist();
 
   return {
     status: 200,
@@ -325,8 +411,30 @@ export async function syncUserState(rawToken, nextState) {
 export async function logoutSession(rawToken) {
   const token = String(rawToken || "").trim();
   if (!token) return { ok: true };
-  const db = await getUsersDb();
-  db.run("DELETE FROM user_sessions WHERE token_hash = ?", [sha256(token)]);
-  persistDb(db);
+  const store = await getUsersDb();
+  await store.run("DELETE FROM user_sessions WHERE token_hash = ?", [sha256(token)]);
+  await store.persist();
   return { ok: true };
+}
+
+// ================= Persistent AI Daily Quota Helpers =================
+export async function getStoredAiUsage(bucket) {
+  const store = await getUsersDb();
+  const row = await store.queryOne("SELECT used FROM ai_daily_usage WHERE bucket = ?", [bucket]);
+  return Number(row?.used) || 0;
+}
+
+export async function incrementStoredAiUsage(bucket, dayPrefix) {
+  const store = await getUsersDb();
+  const now = new Date().toISOString();
+  await store.run("DELETE FROM ai_daily_usage WHERE bucket < ?", [dayPrefix]);
+  await store.run(
+    `INSERT INTO ai_daily_usage (bucket, used, updated_at)
+     VALUES (?, 1, ?)
+     ON CONFLICT(bucket) DO UPDATE SET used = used + 1, updated_at = excluded.updated_at`,
+    [bucket, now]
+  );
+  const row = await store.queryOne("SELECT used FROM ai_daily_usage WHERE bucket = ?", [bucket]);
+  await store.persist();
+  return Number(row?.used) || 1;
 }

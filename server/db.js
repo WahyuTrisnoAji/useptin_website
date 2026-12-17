@@ -1,22 +1,65 @@
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import { createRequire } from "module";
 import initSqlJs from "sql.js";
+import { ROOT_DIR } from "./env.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const ROOT_DIR = path.resolve(__dirname, "..");
-export const DB_PATH = path.join(ROOT_DIR, "database", "usept_corpus.db");
+const require = createRequire(import.meta.url);
+
+export { ROOT_DIR };
+
+function resolveCorpusPath() {
+  const candidates = [
+    path.join(ROOT_DIR, "database", "usept_corpus.db"),
+    path.join(process.cwd(), "database", "usept_corpus.db")
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0];
+}
+
+export const DB_PATH = resolveCorpusPath();
 export const ATTEMPTS_LOG_PATH = path.join(ROOT_DIR, "database", "attempts_log.jsonl");
 
+let sqlJsPromise = null;
 let dbInstance = null;
+
+function loadSqlWasmBinary() {
+  const candidates = [];
+  try {
+    candidates.push(require.resolve("sql.js/dist/sql-wasm.wasm"));
+  } catch {
+    // Fallback to explicit filesystem locations
+  }
+  candidates.push(
+    path.join(ROOT_DIR, "node_modules", "sql.js", "dist", "sql-wasm.wasm"),
+    path.join(process.cwd(), "node_modules", "sql.js", "dist", "sql-wasm.wasm")
+  );
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return fs.readFileSync(p);
+    }
+  }
+  return undefined;
+}
+
+export async function getSqlJs() {
+  if (!sqlJsPromise) {
+    const wasmBinary = loadSqlWasmBinary();
+    sqlJsPromise = initSqlJs(wasmBinary ? { wasmBinary } : undefined);
+  }
+  return sqlJsPromise;
+}
 
 export async function getDb() {
   if (dbInstance) return dbInstance;
-  if (!fs.existsSync(DB_PATH)) {
-    throw new Error(`Database SQLite tidak ditemukan di ${DB_PATH}. Jalankan: npm run corpus:build`);
+  const corpusPath = resolveCorpusPath();
+  if (!fs.existsSync(corpusPath)) {
+    throw new Error(`Database SQLite tidak ditemukan di ${corpusPath}. Jalankan: npm run corpus:build`);
   }
-  const SQL = await initSqlJs();
-  const buffer = fs.readFileSync(DB_PATH);
+  const SQL = await getSqlJs();
+  const buffer = fs.readFileSync(corpusPath);
   dbInstance = new SQL.Database(buffer);
   return dbInstance;
 }
@@ -81,17 +124,23 @@ export function formatTrackRow(r) {
 
 export function appendAttempts(clientId, attempts) {
   if (!Array.isArray(attempts) || attempts.length === 0) return;
-  const now = new Date().toISOString();
-  const lines = attempts
-    .map((a) =>
-      JSON.stringify({
-        clientId: String(clientId || "anon").slice(0, 64),
-        questionId: String(a.questionId || ""),
-        selectedAnswer: a.selectedAnswer || null,
-        isCorrect: Boolean(a.isCorrect),
-        ts: now
-      })
-    )
-    .join("\n");
-  fs.appendFileSync(ATTEMPTS_LOG_PATH, lines + "\n", "utf8");
+  // Serverless filesystems (Vercel) are read-only; per-user progress lives in userStore.
+  if (process.env.VERCEL || process.env.READ_ONLY_FS === "1") return;
+  try {
+    const now = new Date().toISOString();
+    const lines = attempts
+      .map((a) =>
+        JSON.stringify({
+          clientId: String(clientId || "anon").slice(0, 64),
+          questionId: String(a.questionId || ""),
+          selectedAnswer: a.selectedAnswer || null,
+          isCorrect: Boolean(a.isCorrect),
+          ts: now
+        })
+      )
+      .join("\n");
+    fs.appendFileSync(ATTEMPTS_LOG_PATH, lines + "\n", "utf8");
+  } catch {
+    // Non-fatal telemetry log error
+  }
 }
