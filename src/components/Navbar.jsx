@@ -1,10 +1,11 @@
 import React from "react";
 import { motion } from "motion/react";
-import { BookOpen, Languages, NotebookPen, Compass, Target, Sun, Moon, User, Sparkles } from "lucide-react";
+import { BookOpen, Languages, NotebookPen, Compass, Target, Sun, Moon, User, MessageSquare } from "lucide-react";
 import { SlidingNumber } from "./ui/MotionPrimitives.jsx";
 
 const TABS = [
   { id: "practice", label: "Latihan", icon: BookOpen },
+  { id: "tutor", label: "Tutor Chat", icon: MessageSquare },
   { id: "vocab", label: "Kosakata", icon: Languages },
   { id: "mistakes", label: "Catatan", icon: NotebookPen },
   { id: "reference", label: "Panduan", icon: Compass }
@@ -81,16 +82,6 @@ export default function Navbar({
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={onOpenAiDrawer}
-            className="coss-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
-            title="Tanya Tutor AI seputar grammar, kosakata, dan USEPT"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--brand)]" />
-            <span className="hidden sm:inline text-[var(--ink)]">Tutor AI</span>
-          </button>
-
           <button
             type="button"
             onClick={onOpenTargetModal}

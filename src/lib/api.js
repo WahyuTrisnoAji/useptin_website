@@ -178,13 +178,20 @@ export async function fetchAiStatus({ token, clientId } = {}) {
   }
 }
 
-export async function sendAiTutorMessage({ token, clientId, message, history = [], questionContext = null }) {
+export async function sendAiTutorMessage({
+  token,
+  clientId,
+  message,
+  history = [],
+  questionContext = null,
+  roundContext = null
+}) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch("/api/ai/chat", {
     method: "POST",
     headers,
-    body: JSON.stringify({ clientId, message, history, questionContext })
+    body: JSON.stringify({ clientId, message, history, questionContext, roundContext })
   });
   let data = {};
   try {
@@ -194,6 +201,29 @@ export async function sendAiTutorMessage({ token, clientId, message, history = [
   }
   if (!res.ok) {
     const err = new Error(data.error || `Gagal menghubungi Tutor AI (HTTP ${res.status})`);
+    err.status = res.status;
+    err.quota = data.quota;
+    throw err;
+  }
+  return data;
+}
+
+export async function requestAiRoundEvaluation({ token, clientId, items = [], label = "Latihan" }) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/ai/evaluate-round", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ clientId, items, label })
+  });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  if (!res.ok) {
+    const err = new Error(data.error || `Gagal mengevaluasi ronde (HTTP ${res.status})`);
     err.status = res.status;
     err.quota = data.quota;
     throw err;

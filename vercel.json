@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.js": {
-      "maxDuration": 30,
+      "maxDuration": 60,
       "includeFiles": "{database/usept_corpus.db,node_modules/sql.js/dist/sql-wasm.wasm}"
     }
   },

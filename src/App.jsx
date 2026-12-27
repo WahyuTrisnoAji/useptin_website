@@ -31,6 +31,7 @@ import EvaluationSheet from "./components/EvaluationSheet.jsx";
 import VocabView from "./components/VocabView.jsx";
 import MistakeNotebook from "./components/MistakeNotebook.jsx";
 import ReferenceView from "./components/ReferenceView.jsx";
+import TutorChatView from "./components/TutorChatView.jsx";
 
 const TOPIC_LABELS = {
   mixed: "Latihan Campuran",
@@ -69,6 +70,7 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [evalResult, setEvalResult] = useState(null);
   const [mistakeBundle, setMistakeBundle] = useState({ questions: [], passages: {}, tracks: {} });
+  const [seedTutorReview, setSeedTutorReview] = useState(null);
   const [toast, setToast] = useState("");
   const clientId = useMemo(() => getOrCreateClientId(), []);
 
@@ -317,6 +319,56 @@ export default function App() {
       personalNotes: { ...prev.personalNotes, [qid]: text }
     }));
   }, []);
+
+  const handleRecordTutorRound = useCallback(
+    ({ questions = [], answers = {}, label = "Tutor Chat" }) => {
+      if (!questions.length) return;
+      const correctLocal = questions.filter((q) => answers[q.id] === q.answer).length;
+      const attemptPayload = questions.map((q) => ({
+        questionId: q.id,
+        selectedAnswer: answers[q.id] || null,
+        isCorrect: answers[q.id] === q.answer
+      }));
+      sendAttempts(auth?.username || clientId, attemptPayload);
+
+      setState((prev) => {
+        const nextStats = { ...prev.questionStats };
+        for (const q of questions) {
+          const userAns = answers[q.id] || null;
+          const isRight = userAns === q.answer;
+          const cur = nextStats[q.id] || {
+            attempts: 0,
+            correct: 0,
+            lastCorrect: false,
+            section: q.section
+          };
+          nextStats[q.id] = {
+            attempts: cur.attempts + 1,
+            correct: cur.correct + (isRight ? 1 : 0),
+            lastCorrect: isRight,
+            section: q.section
+          };
+        }
+
+        const dateStr = new Date().toLocaleString("id-ID", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+
+        return {
+          ...prev,
+          questionStats: nextStats,
+          history: [
+            ...prev.history,
+            { label, date: dateStr, correct: correctLocal, total: questions.length, estScore: null }
+          ]
+        };
+      });
+    },
+    [auth?.username, clientId]
+  );
 
   const finalizeSession = useCallback(
     (activeSess) => {
@@ -718,6 +770,12 @@ export default function App() {
                   setEvalResult(null);
                   window.scrollTo({ top: 0 });
                 }}
+                onReviewWrongInTutor={(reviewBundle) => {
+                  setSeedTutorReview(reviewBundle);
+                  setEvalResult(null);
+                  setActiveView("tutor");
+                  window.scrollTo({ top: 0 });
+                }}
               />
             )
           ) : (
@@ -730,9 +788,31 @@ export default function App() {
               history={state.history}
               loadingQuiz={loadingQuiz}
               onOpenTargetModal={() => setTargetModalOpen(true)}
+              onOpenTutorChat={() => {
+                setActiveView("tutor");
+                window.scrollTo({ top: 0 });
+              }}
               onStart={startPractice}
             />
           ))}
+
+        {/* Keep TutorChatView mounted so switching tabs to Vocab/Target preserves the live chat thread */}
+        <div className={activeView === "tutor" ? "" : "hidden"}>
+          <TutorChatView
+            isActive={activeView === "tutor"}
+            meta={meta}
+            authToken={auth?.token || null}
+            clientId={clientId}
+            questionStats={state.questionStats}
+            wrongIds={wrongIds}
+            globalDictMap={globalDictMap}
+            isWordSaved={isWordSaved}
+            onSaveWord={handleSaveWord}
+            onRecordRoundResult={handleRecordTutorRound}
+            seedReviewBundle={seedTutorReview}
+            onConsumedSeedReview={() => setSeedTutorReview(null)}
+          />
+        </div>
 
         {activeView === "vocab" && (
           <VocabView

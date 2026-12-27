@@ -8,7 +8,8 @@ import {
   ArrowRight,
   Clock,
   RotateCcw,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Sparkles
 } from "lucide-react";
 import { computeTargetPlan } from "../lib/scoring.js";
 import HeroStickerDeck from "./HeroStickerDeck.jsx";
@@ -99,6 +100,7 @@ export default function PracticeHome({
   history,
   loadingQuiz,
   onOpenTargetModal,
+  onOpenTutorChat,
   onStart
 }) {
   const [studyMode, setStudyMode] = useState("learn");
@@ -193,6 +195,17 @@ export default function PracticeHome({
                 <span>{loadingQuiz ? "Menyiapkan soal..." : "Mulai Latihan Campuran"}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
+
+              {onOpenTutorChat && (
+                <button
+                  type="button"
+                  onClick={onOpenTutorChat}
+                  className="coss-btn-secondary inline-flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold cursor-pointer"
+                >
+                  <Sparkles className="h-4 w-4 text-[var(--brand)]" />
+                  <span>Belajar lewat Tutor Chat</span>
+                </button>
+              )}
 
               {wrongCount > 0 && (
                 <button

@@ -20,7 +20,7 @@ import {
   syncUserState,
   logoutSession
 } from "./userStore.js";
-import { getAiConfigStatus, askAiTutor } from "./aiTutor.js";
+import { getAiConfigStatus, askAiTutor, evaluateRoundWithAi } from "./aiTutor.js";
 
 loadEnvFile();
 
@@ -429,8 +429,8 @@ app.get("/api/ai/status", noStore, async (req, res) => {
 app.post("/api/ai/chat", noStore, async (req, res) => {
   try {
     const actorKey = await resolveAiActorKey(req);
-    const { message, history, questionContext } = req.body || {};
-    const result = await askAiTutor({ actorKey, message, history, questionContext });
+    const { message, history, questionContext, roundContext } = req.body || {};
+    const result = await askAiTutor({ actorKey, message, history, questionContext, roundContext });
     if (result.error) {
       return res.status(result.status).json({
         ok: false,
@@ -441,6 +441,24 @@ app.post("/api/ai/chat", noStore, async (req, res) => {
     res.json(result.data);
   } catch (err) {
     sendServerError(res, "ai-chat", err);
+  }
+});
+
+app.post("/api/ai/evaluate-round", noStore, async (req, res) => {
+  try {
+    const actorKey = await resolveAiActorKey(req);
+    const { items, label } = req.body || {};
+    const result = await evaluateRoundWithAi({ actorKey, items, label });
+    if (result.error) {
+      return res.status(result.status).json({
+        ok: false,
+        error: result.error,
+        quota: result.quota
+      });
+    }
+    res.json(result.data);
+  } catch (err) {
+    sendServerError(res, "ai-evaluate-round", err);
   }
 });
 

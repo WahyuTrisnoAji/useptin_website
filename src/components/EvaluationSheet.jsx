@@ -57,7 +57,8 @@ export default function EvaluationSheet({
   onSaveWord,
   onBackToSummary,
   onPlayAgain,
-  onNewSession
+  onNewSession,
+  onReviewWrongInTutor
 }) {
   const [filter, setFilter] = useState("all");
   const [openPassages, setOpenPassages] = useState({});
@@ -157,6 +158,25 @@ export default function EvaluationSheet({
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>{loadingQuiz ? "Menyiapkan..." : "Lanjut Ronde Baru"}</span>
               </button>
+              {total - correctCount > 0 && onReviewWrongInTutor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wrongQs = questions.filter((q) => answers[q.id] !== q.answer).slice(0, 6);
+                    onReviewWrongInTutor({
+                      questions: wrongQs,
+                      answers,
+                      passages,
+                      tracks,
+                      label: `Bedah ${wrongQs.length} Soal Salah · ${label}`
+                    });
+                  }}
+                  className="coss-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-[var(--brand)] cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Bahas yang Salah di Tutor Chat</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}
