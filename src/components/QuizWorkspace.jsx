@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { ArrowLeft, ArrowRight, Check, Plus, X, Clock, CheckCircle2, AlertCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Plus, X, Clock, CheckCircle2, AlertCircle, NotebookPen } from "lucide-react";
 import { sectionLabel, sectionPromptHint } from "../lib/quizBuilder.js";
 import { resolveGrammarFormula } from "../lib/grammarFormula.js";
+import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 import { stopSpeaking } from "../lib/speech.js";
 import RichText from "./RichText.jsx";
 import AudioBar from "./AudioBar.jsx";
-import GrammarFormulaBox from "./GrammarFormulaBox.jsx";
+import GrammarFormulaBox, { HighlightedSentence } from "./GrammarFormulaBox.jsx";
 import AiTutorBox from "./AiTutorBox.jsx";
 import { SlidingNumber, TransitionPanel } from "./ui/MotionPrimitives.jsx";
 
@@ -128,7 +129,15 @@ export default function QuizWorkspace({
     if (!showFeedback) return null;
     const isDialogue = track && track.lines.length > 1;
     const formulaInfo = resolveGrammarFormula(q);
-    const hasDetailsTab = Boolean(q.translation || track || (q.vocab && q.vocab.length > 0));
+    const breakdown = buildQuestionBreakdown(q, {
+      userAnswer: userAns,
+      passage,
+      track,
+      globalDictMap
+    });
+    const hasDetailsTab = Boolean(
+      breakdown.indonesianTranslation || track || breakdown.detectedVocab.length > 0
+    );
     const hasNote = Boolean((personalNotes[q.id] || "").trim());
 
     const tabs = [
@@ -159,13 +168,13 @@ export default function QuizWorkspace({
     const aiQuickPrompts = isRight
       ? [
           "Kenapa pilihan lainnya salah?",
-          "Kasih 2 contoh kalimat dengan pola yang sama",
-          "Ringkas cara cepat mengenali pola soal ini"
+          "Apa poin penting yang layak dicatat di buku?",
+          "Terjemahkan kalimat & kata penting soal ini"
         ]
       : [
           `Kenapa bukan pilihan ${userAns}?`,
-          "Jelasin pakai bahasa yang lebih sederhana",
-          "Kasih 2 contoh kalimat mirip biar langsung paham"
+          "Apa 2 poin paling penting yang harus saya catat di buku?",
+          "Jelasin pakai bahasa yang lebih sederhana"
         ];
 
     return (
@@ -249,11 +258,50 @@ export default function QuizWorkspace({
         <div className="pt-5">
           <TransitionPanel activeKey={`${q.id}-${fbTab}`}>
           {fbTab === "core" && (
-            <div className="space-y-5">
-              {/* Main explanation: generous 15.5px-16px comfortable prose */}
+            <div className="space-y-4">
+              {/* Direct Before -> After comparison of THIS exact question */}
+              {breakdown.beforeAfter?.rightLine && (
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-soft)]/55 p-3.5 space-y-1.5 text-[14.5px] leading-[1.65]">
+                  <div className="flex items-start gap-2">
+                    <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
+                      <Check className="h-3 w-3" />
+                    </span>
+                    <p className="m-0 text-[var(--ink)]">
+                      <HighlightedSentence text={breakdown.beforeAfter.rightLine} tone="ok" />
+                    </p>
+                  </div>
+                  {breakdown.beforeAfter.wrongLine && (
+                    <div className="flex items-start gap-2">
+                      <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
+                        <X className="h-3 w-3" />
+                      </span>
+                      <p className="m-0 text-[var(--ink-muted)]">
+                        <HighlightedSentence text={breakdown.beforeAfter.wrongLine} tone="err" />
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Main explanation: generous 15.5px comfortable prose */}
               <p className="m-0 text-[15.5px] leading-[1.8] text-[var(--ink)]">
                 {q.quickNote}
               </p>
+
+              {/* Ready-to-write notebook takeaway */}
+              {breakdown.notebookPoints.length > 0 && (
+                <div className="rounded-xl border border-[var(--brand-border)] bg-[var(--brand-soft)]/45 p-3.5">
+                  <div className="mb-1 inline-flex items-center gap-1.5 text-xs font-bold text-[var(--brand)]">
+                    <NotebookPen className="h-3.5 w-3.5" />
+                    <span>Poin untuk dicatat di buku</span>
+                  </div>
+                  <ul className="m-0 list-disc space-y-1 pl-4 text-[13.5px] leading-relaxed text-[var(--ink)]">
+                    {breakdown.notebookPoints.map((pt, i) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* 1-Line Formula Curiosity Strip — invites 1-click dive into "Rumus" tab */}
               {formulaInfo && (
@@ -263,25 +311,10 @@ export default function QuizWorkspace({
                   className="group flex w-full flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border)] pt-4 text-left cursor-pointer"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-faint)]">Pola:</span>
-                    {formulaInfo.preview.map((tok, i) =>
-                      tok.role === "op" ? (
-                        <span key={i} className="text-xs font-semibold text-[var(--ink-faint)]">
-                          {tok.text}
-                        </span>
-                      ) : (
-                        <span
-                          key={i}
-                          className={`rounded-md px-2.5 py-0.5 text-[13px] font-semibold ${
-                            tok.role === "key"
-                              ? "bg-[var(--brand-soft)] text-[var(--brand)]"
-                              : "bg-[var(--bg-soft)] text-[var(--ink)]"
-                          }`}
-                        >
-                          {tok.text}
-                        </span>
-                      )
-                    )}
+                    <span className="text-xs font-medium text-[var(--ink-faint)]">Aturan umum:</span>
+                    <span className="rounded-md bg-[var(--bg-soft)] px-2.5 py-0.5 text-[13px] font-semibold text-[var(--ink)]">
+                      {formulaInfo.title}
+                    </span>
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] group-hover:underline">
                     <span>Bedah rumus</span>
@@ -306,31 +339,32 @@ export default function QuizWorkspace({
 
           {fbTab === "formula" && (
             <div>
-              <GrammarFormulaBox key={`formula-${q.id}`} question={q} mode="inline" />
+              <GrammarFormulaBox
+                key={`formula-${q.id}`}
+                question={q}
+                userAnswer={userAns}
+                passage={passage}
+                track={track}
+                mode="inline"
+              />
             </div>
           )}
 
           {fbTab === "details" && (
             <div className="space-y-5">
-              {q.translation && (
+              {breakdown.indonesianTranslation && (
                 <div>
                   <div className="mb-1 text-xs font-medium text-[var(--ink-faint)]">
-                    {q.sourceId === "original"
-                      ? "Terjemahan"
-                      : q.section === "written"
-                      ? "Kalimat yang benar"
-                      : q.section === "structure"
-                      ? "Kalimat lengkap"
-                      : "Arti / ringkasan"}
+                    Terjemahan
                   </div>
                   <p className="m-0 text-[15px] leading-[1.75] text-[var(--ink)]">
-                    {q.translation}
+                    {breakdown.indonesianTranslation}
                   </p>
                 </div>
               )}
 
               {track && (
-                <div className={q.translation ? "border-t border-[var(--border)] pt-4" : ""}>
+                <div className={breakdown.indonesianTranslation ? "border-t border-[var(--border)] pt-4" : ""}>
                   <div className="mb-2.5 text-xs font-medium text-[var(--ink-faint)]">
                     Teks rekaman
                   </div>
@@ -364,13 +398,13 @@ export default function QuizWorkspace({
                 </div>
               )}
 
-              {q.vocab?.length > 0 && (
-                <div className={q.translation || track ? "border-t border-[var(--border)] pt-4" : ""}>
+              {breakdown.detectedVocab.length > 0 && (
+                <div className={breakdown.indonesianTranslation || track ? "border-t border-[var(--border)] pt-4" : ""}>
                   <div className="mb-2.5 text-xs font-medium text-[var(--ink-faint)]">
                     Kosakata penting (klik untuk simpan)
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {q.vocab.map((v, idx) => {
+                    {breakdown.detectedVocab.map((v, idx) => {
                       const saved = isWordSaved(v.word);
                       return (
                         <button

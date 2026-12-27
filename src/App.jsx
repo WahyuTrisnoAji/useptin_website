@@ -68,7 +68,7 @@ export default function App() {
   const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [session, setSession] = useState(null);
   const [evalResult, setEvalResult] = useState(null);
-  const [mistakeItems, setMistakeItems] = useState([]);
+  const [mistakeBundle, setMistakeBundle] = useState({ questions: [], passages: {}, tracks: {} });
   const [toast, setToast] = useState("");
   const clientId = useMemo(() => getOrCreateClientId(), []);
 
@@ -150,7 +150,13 @@ export default function App() {
     if (activeView !== "mistakes") return;
     let alive = true;
     fetchQuestionsByIds(mistakeAndNoteIds).then((bundle) => {
-      if (alive) setMistakeItems(bundle.questions || []);
+      if (alive) {
+        setMistakeBundle({
+          questions: bundle.questions || [],
+          passages: bundle.passages || {},
+          tracks: bundle.tracks || {}
+        });
+      }
     });
     return () => {
       alive = false;
@@ -682,7 +688,10 @@ export default function App() {
               <EvaluationSheet
                 result={evalResult}
                 tracks={evalResult.tracks || {}}
+                passages={evalResult.passages || {}}
                 globalDictMap={globalDictMap}
+                authToken={auth?.token || null}
+                clientId={clientId}
                 targetScore={state.targetScore || 400}
                 loadingQuiz={loadingQuiz}
                 personalNotes={state.personalNotes}
@@ -737,8 +746,12 @@ export default function App() {
 
         {activeView === "mistakes" && (
           <MistakeNotebook
-            questions={mistakeItems}
+            questions={mistakeBundle.questions}
+            passages={mistakeBundle.passages}
+            tracks={mistakeBundle.tracks}
             globalDictMap={globalDictMap}
+            authToken={auth?.token || null}
+            clientId={clientId}
             questionStats={state.questionStats}
             personalNotes={state.personalNotes}
             onSavePersonalNote={handleSavePersonalNote}

@@ -5,12 +5,13 @@ import {
   GRAMMAR_TERMS,
   resolveGrammarFormula
 } from "../lib/grammarFormula.js";
+import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 
 /**
- * Renders an example sentence where **highlighted** words get a clean subtle
+ * Renders a sentence where **highlighted** words get a clean subtle
  * green or red pill so the eye catches the difference in half a second.
  */
-function HighlightedExample({ text, tone }) {
+export function HighlightedSentence({ text, tone }) {
   const parts = String(text || "").split(/(\*\*.*?\*\*)/g);
   const pillClass =
     tone === "ok"
@@ -34,21 +35,20 @@ function HighlightedExample({ text, tone }) {
 }
 
 /**
- * Clean, calm, spacious Formula & "Verb dan teman-temannya" view.
- * - Zero cramped 12px monospace walls
- * - Zero nested boxes inside boxes
- * - Visual formula token blocks + click-on-demand term definitions
- *
- * Modes:
- * - mode="inline": rendered directly inside the "Rumus" tab in QuizWorkspace (no outer box!)
- * - mode="collapsible": clean 1-line teaser strip + expandable detail for EvaluationSheet / MistakeNotebook
+ * Clean, question-first Formula & "Verb dan teman-temannya" view.
+ * - Shows THIS EXACT QUESTION'S Before -> After comparison first (never an unrelated random example!)
+ * - Then shows the general rule & clickable 8 core grammar terms on demand.
  */
 export default function GrammarFormulaBox({
   question,
+  userAnswer = null,
+  passage = null,
+  track = null,
   mode = "collapsible",
   defaultExpanded = false
 }) {
   const info = resolveGrammarFormula(question);
+  const breakdown = buildQuestionBreakdown(question, { userAnswer, passage, track });
   const [expanded, setExpanded] = useState(mode === "inline" ? true : defaultExpanded);
   const [activeTermKey, setActiveTermKey] = useState(null);
   const [showAllTerms, setShowAllTerms] = useState(false);
@@ -57,6 +57,7 @@ export default function GrammarFormulaBox({
 
   const termKeys = info.termKeys || ["subject", "verb", "noun"];
   const activeTerm = activeTermKey ? GRAMMAR_TERMS[activeTermKey] : null;
+  const hasRealExample = Boolean(breakdown.beforeAfter?.rightLine);
 
   function toggleTerm(key) {
     setShowAllTerms(false);
@@ -66,17 +67,48 @@ export default function GrammarFormulaBox({
   function renderFormulaBody() {
     return (
       <div className="space-y-5">
-        {/* Title */}
+        {/* 1. Question-Specific Before -> After (DIRECTLY from THIS question!) */}
+        {hasRealExample && (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-soft)]/55 p-4 space-y-2.5">
+            <div className="text-[11.5px] font-semibold text-[var(--ink-faint)]">
+              Penerapan langsung pada soal ini
+            </div>
+            <div className="space-y-2 text-[14.5px] leading-[1.65]">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+                <p className="m-0 text-[var(--ink)]">
+                  <HighlightedSentence text={breakdown.beforeAfter.rightLine} tone="ok" />
+                </p>
+              </div>
+              {breakdown.beforeAfter.wrongLine && (
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
+                    <X className="h-3.5 w-3.5" />
+                  </span>
+                  <p className="m-0 text-[var(--ink-muted)]">
+                    <HighlightedSentence text={breakdown.beforeAfter.wrongLine} tone="err" />
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 2. General Rule & Visual Formula Token Blocks */}
         <div>
-          <h3 className="font-display m-0 text-[17px] font-bold tracking-tight text-[var(--ink)]">
+          <div className="mb-1 text-[11.5px] font-semibold text-[var(--ink-faint)]">
+            Aturan umumnya
+          </div>
+          <h3 className="font-display m-0 text-[16.5px] font-bold tracking-tight text-[var(--ink)]">
             {info.title}
           </h3>
-          <p className="mt-1.5 mb-0 text-[15px] leading-[1.7] text-[var(--ink-muted)]">
+          <p className="mt-1.5 mb-0 text-[14.5px] leading-[1.7] text-[var(--ink-muted)]">
             {info.rule}
           </p>
         </div>
 
-        {/* Visual Formula Token Blocks (spacious sans-serif, never cramped monospace!) */}
         <div className="space-y-3">
           {info.patterns.map((pat, idx) => (
             <div key={idx} className="space-y-1.5">
@@ -112,7 +144,7 @@ export default function GrammarFormulaBox({
                         type="button"
                         onClick={() => toggleTerm(tok.termKey)}
                         title="Klik untuk lihat arti istilah ini"
-                        className={`rounded-lg px-3 py-1.5 text-[14px] font-semibold transition-colors cursor-pointer ${baseStyle}`}
+                        className={`rounded-lg px-3 py-1.5 text-[13.5px] font-semibold transition-colors cursor-pointer ${baseStyle}`}
                       >
                         {tok.text}
                       </button>
@@ -122,7 +154,7 @@ export default function GrammarFormulaBox({
                   return (
                     <span
                       key={ti}
-                      className={`rounded-lg px-3 py-1.5 text-[14px] font-semibold ${baseStyle}`}
+                      className={`rounded-lg px-3 py-1.5 text-[13.5px] font-semibold ${baseStyle}`}
                     >
                       {tok.text}
                     </span>
@@ -133,28 +165,32 @@ export default function GrammarFormulaBox({
           ))}
         </div>
 
-        {/* Clean Side-by-Side / Stacked Right vs Wrong Contrast */}
-        <div className="space-y-2 border-t border-[var(--border)] pt-4 text-[14.5px] leading-[1.65]">
-          <div className="flex items-start gap-2.5">
-            <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
-              <Check className="h-3.5 w-3.5" />
-            </span>
-            <p className="m-0 text-[var(--ink)]">
-              <HighlightedExample text={info.exampleRight} tone="ok" />
-            </p>
+        {/* Show generic example ONLY when no question-specific comparison exists (e.g. Reading/Listening strategy) */}
+        {!hasRealExample && info.exampleRight && (
+          <div className="space-y-2 border-t border-[var(--border)] pt-4 text-[14px] leading-[1.65]">
+            <div className="text-[11.5px] font-semibold text-[var(--ink-faint)]">Tips cara cek</div>
+            <div className="flex items-start gap-2.5">
+              <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
+                <Check className="h-3.5 w-3.5" />
+              </span>
+              <p className="m-0 text-[var(--ink)]">
+                <HighlightedSentence text={info.exampleRight} tone="ok" />
+              </p>
+            </div>
+            {info.exampleWrong && (
+              <div className="flex items-start gap-2.5">
+                <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
+                  <X className="h-3.5 w-3.5" />
+                </span>
+                <p className="m-0 text-[var(--ink-muted)]">
+                  <HighlightedSentence text={info.exampleWrong} tone="err" />
+                </p>
+              </div>
+            )}
           </div>
+        )}
 
-          <div className="flex items-start gap-2.5">
-            <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
-              <X className="h-3.5 w-3.5" />
-            </span>
-            <p className="m-0 text-[var(--ink-muted)]">
-              <HighlightedExample text={info.exampleWrong} tone="err" />
-            </p>
-          </div>
-        </div>
-
-        {/* Curiosity-Driven Interactive Grammar Term Chips ("Verb & teman-temannya") */}
+        {/* Interactive Grammar Term Chips ("Verb & teman-temannya") */}
         <div className="no-print border-t border-[var(--border)] pt-3.5">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="mr-1 font-medium text-[var(--ink-faint)]">Klik istilah:</span>
@@ -189,7 +225,6 @@ export default function GrammarFormulaBox({
             </button>
           </div>
 
-          {/* Single focused term card (opens on click — zero clutter!) */}
           {activeTerm && !showAllTerms && (
             <div className="animate-fade-up mt-3 rounded-xl bg-[var(--bg-band)] px-4 py-3 text-[14px] leading-[1.65]">
               <div className="flex items-baseline gap-2">
@@ -205,7 +240,6 @@ export default function GrammarFormulaBox({
             </div>
           )}
 
-          {/* Full 8-term pocket guide (only when user explicitly taps "Semua 8 istilah") */}
           {showAllTerms && (
             <div className="animate-fade-up mt-3 divide-y divide-[var(--border)] rounded-xl bg-[var(--bg-band)] px-4 py-1 text-[13.5px]">
               {CORE_EIGHT_TERM_KEYS.map((k) => {
@@ -230,12 +264,10 @@ export default function GrammarFormulaBox({
     );
   }
 
-  // Inline mode: sits cleanly inside the "Rumus" tab with zero outer box!
   if (mode === "inline") {
     return renderFormulaBody();
   }
 
-  // Collapsible mode (EvaluationSheet & MistakeNotebook): crisp 1-line teaser strip
   return (
     <div className="border-t border-[var(--border)] pt-3">
       <button
@@ -244,29 +276,14 @@ export default function GrammarFormulaBox({
         className="flex w-full flex-wrap items-center justify-between gap-2 text-left cursor-pointer group"
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-semibold text-[var(--ink-faint)]">Pola:</span>
-          {info.preview.map((tok, i) =>
-            tok.role === "op" ? (
-              <span key={i} className="text-xs font-semibold text-[var(--ink-faint)]">
-                {tok.text}
-              </span>
-            ) : (
-              <span
-                key={i}
-                className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
-                  tok.role === "key"
-                    ? "bg-[var(--brand-soft)] text-[var(--brand)]"
-                    : "bg-[var(--bg-soft)] text-[var(--ink)]"
-                }`}
-              >
-                {tok.text}
-              </span>
-            )
-          )}
+          <span className="text-xs font-semibold text-[var(--ink-faint)]">Aturan umum:</span>
+          <span className="rounded-md bg-[var(--bg-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--ink)]">
+            {info.title}
+          </span>
         </div>
 
         <span className="no-print inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] group-hover:underline">
-          <span>{expanded ? "Tutup rumus" : "Lihat rumus"}</span>
+          <span>{expanded ? "Tutup aturan & istilah" : "Lihat aturan & istilah"}</span>
           {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </span>
       </button>

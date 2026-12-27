@@ -172,6 +172,6 @@ export function sectionPromptHint(section) {
   if (section === "structure") return "Pilih kata yang paling pas untuk melengkapi kalimat.";
   if (section === "written") return "Pilih satu kata bergaris bawah yang kurang tepat.";
   if (section === "listening") return "Dengarkan suaranya dulu, lalu pilih jawaban yang sesuai.";
-  if (section === "reading") return "Jawab berdasarkan bacaan di sebelah kiri.";
+  if (section === "reading") return "Jawab berdasarkan isi teks bacaan.";
   return "";
 }

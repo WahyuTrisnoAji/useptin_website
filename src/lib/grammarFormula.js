@@ -217,7 +217,7 @@ const FORMULAS = {
     shortLabel: "Tunggal & Jamak",
     title: "Kata Benda Tunggal vs Jamak",
     preview: [
-      { text: "many / one of the", role: "guide" },
+      { text: "other / many / several", role: "guide" },
       { text: "+", role: "op" },
       { text: "Noun + s", role: "key" }
     ],
@@ -225,7 +225,7 @@ const FORMULAS = {
       {
         label: "Benda jamak (bisa dihitung)",
         tokens: [
-          { text: "many / several / one of the", role: "guide" },
+          { text: "other / many / several / one of the", role: "guide" },
           { text: "+", role: "op" },
           { text: "Noun jamak (-s)", role: "key", termKey: "noun" }
         ]
@@ -643,7 +643,7 @@ const FORMULAS = {
     preview: [
       { text: "Kata kunci soal", role: "guide" },
       { text: "→", role: "op" },
-      { text: "Scan paragraf kiri", role: "key" }
+      { text: "Cari kalimat bukti di teks", role: "key" }
     ],
     patterns: [
       {
