@@ -305,7 +305,7 @@ export default function PracticeHome({
             <button
               type="button"
               disabled={loadingQuiz}
-              onClick={() => launch("tryout", "exam", "40")}
+              onClick={() => launch("tryout", "exam", "140")}
               className="coss-btn-secondary group flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left cursor-pointer"
             >
               <div className="flex items-center gap-3">
@@ -313,8 +313,8 @@ export default function PracticeHome({
                   <Clock className="h-4 w-4" />
                 </span>
                 <div>
-                  <div className="text-sm font-semibold text-[var(--ink)]">Simulasi Penuh · 40 Soal</div>
-                  <div className="text-xs text-[var(--ink-muted)]">35 menit · uji fokus sebelum hari-H</div>
+                  <div className="text-sm font-semibold text-[var(--ink)]">Simulasi USEPT Asli · 140 Soal</div>
+                  <div className="text-xs text-[var(--ink-muted)]">115 menit · 50 Listening · 40 Structure · 50 Reading</div>
                 </div>
               </div>
               <ArrowRight className="h-4 w-4 shrink-0 text-[var(--ink-faint)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--brand)]" />

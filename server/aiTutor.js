@@ -84,7 +84,7 @@ function buildSystemInstruction(questionContext) {
 
   if (questionContext && questionContext.prompt) {
     const opts = questionContext.options || {};
-    const optStr = ["A", "B", "C", "D"]
+    const optStr = ["A", "B", "C", "D", "E"]
       .filter((k) => opts[k])
       .map((k) => `${k}. ${opts[k]}`)
       .join(" | ");

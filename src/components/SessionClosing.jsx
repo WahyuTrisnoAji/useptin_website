@@ -51,8 +51,10 @@ const CLOSING_STICKERS = {
 
 function formatDuration(sec) {
   const s = Math.max(1, Math.round(sec || 0));
-  const m = Math.floor(s / 60);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
   const rem = s % 60;
+  if (h > 0) return `${h} jam ${String(m).padStart(2, "0")} mnt`;
   if (m === 0) return `${rem} dtk`;
   return `${m} mnt ${String(rem).padStart(2, "0")} dtk`;
 }
@@ -73,6 +75,7 @@ export default function SessionClosing({
     answers = {},
     correctCount = 0,
     estScore = null,
+    sectionBreakdown = null,
     durationSec = 0,
     bestStreak = 0
   } = result;
@@ -179,7 +182,11 @@ export default function SessionClosing({
                     {correctCount} benar · {wrongCount} salah
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div
+                  className={`flex flex-wrap gap-1.5 ${
+                    total > 35 ? "max-h-40 overflow-y-auto pr-1" : ""
+                  }`}
+                >
                   {questions.map((q, idx) => {
                     const ans = answers[q.id];
                     const ok = ans === q.answer;
@@ -205,6 +212,46 @@ export default function SessionClosing({
                   })}
                 </div>
               </div>
+
+              {/* Per-Section Official USEPT Score Breakdown (shown on Tryout) */}
+              {sectionBreakdown && (
+                <div className="mt-5 rounded-xl border border-[var(--brand-border)] bg-[var(--brand-soft)]/40 p-3.5">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[var(--ink)]">
+                      {sectionBreakdown.isFull
+                        ? "Rincian Skor USEPT (140 Soal Asli)"
+                        : "Perkiraan Skor USEPT per Bagian"}
+                    </span>
+                    <span className="font-display text-sm font-extrabold tabular-nums text-[var(--brand)]">
+                      Skor {sectionBreakdown.totalScore}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: "Listening", data: sectionBreakdown.listening },
+                      { label: "Structure", data: sectionBreakdown.structure },
+                      { label: "Reading", data: sectionBreakdown.reading }
+                    ].map((s) => (
+                      <div
+                        key={s.label}
+                        className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-2"
+                      >
+                        <div className="text-[11px] font-medium text-[var(--ink-muted)]">
+                          {s.label}
+                        </div>
+                        <div className="mt-0.5 flex items-baseline justify-between gap-1">
+                          <span className="font-display text-sm font-bold tabular-nums text-[var(--ink)]">
+                            {s.data.correct}/{s.data.total}
+                          </span>
+                          <span className="text-[11px] font-semibold tabular-nums text-[var(--brand)]">
+                            {s.data.scale}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* 3 Compact Factual Metrics */}
               <div className="mt-5 grid grid-cols-3 gap-2.5">

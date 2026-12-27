@@ -198,7 +198,9 @@ export default function EvaluationSheet({
                 </div>
 
                 <div className="mb-4 grid grid-cols-1 gap-1.5 text-sm sm:grid-cols-2">
-                  {["A", "B", "C", "D"].map((letter) => {
+                  {["A", "B", "C", "D", "E"]
+                    .filter((letter) => q.options?.[letter] !== undefined)
+                    .map((letter) => {
                     const correctOpt = letter === q.answer;
                     const wrongPick = letter === userAns && !correctOpt;
                     return (

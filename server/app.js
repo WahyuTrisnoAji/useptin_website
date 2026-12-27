@@ -96,7 +96,7 @@ function selectBySection(db, section, count, difficulty, excludeSet) {
 function selectReadingGrouped(db, count, difficulty, excludeSet) {
   const diffClause = difficulty && difficulty !== "all" ? "WHERE difficulty = ?" : "";
   const params = difficulty && difficulty !== "all" ? [difficulty] : [];
-  const pRows = queryAll(db, `SELECT id FROM passages ${diffClause} ORDER BY RANDOM() LIMIT 120`, params);
+  const pRows = queryAll(db, `SELECT id FROM passages ${diffClause} ORDER BY RANDOM() LIMIT 200`, params);
 
   const unseenPassages = [];
   const seenPassages = [];
@@ -121,7 +121,7 @@ function selectReadingGrouped(db, count, difficulty, excludeSet) {
 function selectListeningBalanced(db, count, difficulty, excludeSet) {
   const diffClause = difficulty && difficulty !== "all" ? "WHERE difficulty = ?" : "";
   const params = difficulty && difficulty !== "all" ? [difficulty] : [];
-  const tRows = queryAll(db, `SELECT id, part FROM audio_tracks ${diffClause} ORDER BY RANDOM() LIMIT 180`, params);
+  const tRows = queryAll(db, `SELECT id, part FROM audio_tracks ${diffClause} ORDER BY RANDOM() LIMIT 260`, params);
 
   const dialogues = tRows.filter((t) => t.part !== "Part C");
   const lectures = tRows.filter((t) => t.part === "Part C");
@@ -227,20 +227,33 @@ app.post("/api/quiz", async (req, res) => {
     } = req.body || {};
 
     const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds : []);
-    const wanted = Math.max(1, Math.min(60, Number(count) || 5));
+    const wanted = Math.max(1, Math.min(140, Number(count) || 5));
     let selectedRows = [];
 
     if (topic === "wrong") {
-      const ids = Array.isArray(includeIds) ? includeIds.slice(0, 60) : [];
+      const ids = Array.isArray(includeIds) ? includeIds.slice(0, 140) : [];
       if (ids.length > 0) {
         const ph = ids.map(() => "?").join(",");
         selectedRows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
       }
     } else if (topic === "tryout") {
-      const nListen = Math.max(4, Math.round(wanted * 0.34));
-      const nStruct = Math.max(2, Math.round(wanted * 0.17));
-      const nWritten = Math.max(2, Math.round(wanted * 0.16));
-      const nRead = Math.max(3, wanted - nListen - nStruct - nWritten);
+      // Real USEPT full exam: exact 50 Listening + 40 Structure & Written (20+20) + 50 Reading = 140
+      let nListen;
+      let nStruct;
+      let nWritten;
+      let nRead;
+      if (wanted >= 140) {
+        nListen = 50;
+        nStruct = 20;
+        nWritten = 20;
+        nRead = 50;
+      } else {
+        nListen = Math.max(4, Math.round((wanted * 50) / 140));
+        const totalStruct = Math.max(4, Math.round((wanted * 40) / 140));
+        nStruct = Math.ceil(totalStruct / 2);
+        nWritten = totalStruct - nStruct;
+        nRead = Math.max(3, wanted - nListen - nStruct - nWritten);
+      }
 
       const lRows = selectListeningBalanced(db, nListen, difficulty, excludeSet);
       const sRows = selectBySection(db, "structure", nStruct, difficulty, excludeSet);

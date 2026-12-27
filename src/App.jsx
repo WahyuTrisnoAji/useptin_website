@@ -332,17 +332,29 @@ export default function App() {
       const durationSec = Math.max(1, Math.round((Date.now() - (startedAt || Date.now())) / 1000));
 
       let estLocal = null;
+      let sectionBreakdown = null;
       if (topic === "tryout") {
-        const countSec = (secs) => {
+        const buildSecStat = (secs, maxRaw) => {
           const sub = questions.filter((q) => secs.includes(q.section));
           const ok = sub.filter((q) => answers[q.id] === q.answer).length;
-          return sub.length ? ok / sub.length : 0;
+          const scaledRaw =
+            sub.length === maxRaw
+              ? ok
+              : Math.round((sub.length ? ok / sub.length : 0) * maxRaw);
+          return { correct: ok, total: sub.length, scaledRaw };
         };
-        estLocal = calcUseptScore(
-          Math.round(countSec(["listening"]) * 50),
-          Math.round(countSec(["structure", "written"]) * 40),
-          Math.round(countSec(["reading"]) * 50)
-        ).total;
+        const lStat = buildSecStat(["listening"], 50);
+        const sStat = buildSecStat(["structure", "written"], 40);
+        const rStat = buildSecStat(["reading"], 50);
+        const scoreObj = calcUseptScore(lStat.scaledRaw, sStat.scaledRaw, rStat.scaledRaw);
+        estLocal = scoreObj.total;
+        sectionBreakdown = {
+          listening: { correct: lStat.correct, total: lStat.total, scale: scoreObj.sL },
+          structure: { correct: sStat.correct, total: sStat.total, scale: scoreObj.sS },
+          reading: { correct: rStat.correct, total: rStat.total, scale: scoreObj.sR },
+          totalScore: scoreObj.total,
+          isFull: questions.length >= 140
+        };
       }
 
       const attemptPayload = questions.map((q) => ({
@@ -394,6 +406,7 @@ export default function App() {
         answers,
         correctCount: correctLocal,
         estScore: estLocal,
+        sectionBreakdown,
         durationSec,
         bestStreak
       });
@@ -495,17 +508,18 @@ export default function App() {
       }
 
       stopSpeaking();
+      const isFullUsept = topic === "tryout" && bundle.questions.length >= 100;
       const baseLabel =
         topic === "tryout"
-          ? bundle.questions.length >= 30
-            ? "Simulasi Penuh 40 Soal"
-            : "Mini-Tryout 15 Soal"
+          ? isFullUsept
+            ? "Simulasi USEPT Asli · 140 Soal"
+            : `Mini-Tryout · ${bundle.questions.length} Soal`
           : TOPIC_LABELS[topic] || "Latihan";
 
       const durationSec =
         studyMode === "exam"
-          ? topic === "tryout" && bundle.questions.length >= 30
-            ? 35 * 60
+          ? isFullUsept
+            ? 115 * 60
             : Math.max(5, bundle.questions.length) * 60
           : null;
 

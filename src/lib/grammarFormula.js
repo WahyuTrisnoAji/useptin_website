@@ -679,7 +679,7 @@ const FORMULAS = {
         ]
       }
     ],
-    rule: "Untuk arti kata, masukkan opsi A–D ke dalam kalimat teks lalu cek mana yang paling masuk akal dengan petunjuk kata di sekitarnya.",
+    rule: "Untuk arti kata, masukkan opsi jawaban ke dalam kalimat teks lalu cek mana yang paling masuk akal dengan petunjuk kata di sekitarnya.",
     exampleRight: "'large **vessels** reaching inland ports' → kapal (ships).",
     exampleWrong: "Menebak arti terlepas dari konteks kalimat bacaan.",
     termKeys: ["pronoun", "noun"]

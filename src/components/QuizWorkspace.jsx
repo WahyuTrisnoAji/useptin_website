@@ -85,9 +85,9 @@ export default function QuizWorkspace({
       if (tag === "textarea" || tag === "input" || tag === "select") return;
 
       const key = e.key.toLowerCase();
-      const map = { a: "A", b: "B", c: "C", d: "D", 1: "A", 2: "B", 3: "C", 4: "D" };
+      const map = { a: "A", b: "B", c: "C", d: "D", e: "E", 1: "A", 2: "B", 3: "C", 4: "D", 5: "E" };
 
-      if (map[key]) {
+      if (map[key] && q.options?.[map[key]] !== undefined) {
         if (!isLearn || !userAns) {
           e.preventDefault();
           onAnswer(q.id, map[key]);
@@ -473,7 +473,9 @@ export default function QuizWorkspace({
           </div>
 
           <div className="space-y-2.5">
-            {["A", "B", "C", "D"].map((letter) => {
+            {["A", "B", "C", "D", "E"]
+              .filter((letter) => q.options?.[letter] !== undefined)
+              .map((letter) => {
               const isSelected = userAns === letter;
               const isCorrectOpt = q.answer === letter;
 
@@ -633,14 +635,23 @@ export default function QuizWorkspace({
             {remainingSec !== null && (
               <span
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums ${
-                  remainingSec <= 120
+                  remainingSec <= 300
                     ? "border-[var(--err-border)] bg-[var(--err-soft)] text-[var(--err)]"
                     : "border-[var(--border)] bg-[var(--bg-soft)] text-[var(--ink)]"
                 }`}
               >
                 <Clock className="h-3.5 w-3.5" />
                 <span className="inline-flex items-baseline">
-                  <SlidingNumber value={Math.floor(Math.max(0, remainingSec) / 60)} padStart />
+                  {remainingSec >= 3600 && (
+                    <>
+                      <SlidingNumber value={Math.floor(Math.max(0, remainingSec) / 3600)} />
+                      <span>:</span>
+                    </>
+                  )}
+                  <SlidingNumber
+                    value={Math.floor((Math.max(0, remainingSec) % 3600) / 60)}
+                    padStart
+                  />
                   <span>:</span>
                   <SlidingNumber value={Math.max(0, remainingSec) % 60} padStart />
                 </span>
@@ -671,8 +682,8 @@ export default function QuizWorkspace({
         </div>
       </div>
 
-      {/* Subtle Question Number Bar */}
-      {total > 1 && (
+      {/* Subtle Question Number Bar — compact 3-section navigator for full 140-question Tryout */}
+      {total > 1 && total <= 25 && (
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-1.5 px-4 pt-4 sm:px-6">
           {questions.map((item, i) => {
             const ans = answers[item.id];
@@ -701,6 +712,88 @@ export default function QuizWorkspace({
           })}
         </div>
       )}
+
+      {total > 25 && (() => {
+        const groups = [
+          { id: "listening", label: "Listening", secs: ["listening"] },
+          { id: "structure", label: "Structure", secs: ["structure", "written"] },
+          { id: "reading", label: "Reading", secs: ["reading"] }
+        ]
+          .map((g) => {
+            const items = questions
+              .map((item, idx) => ({ item, idx }))
+              .filter(({ item }) => g.secs.includes(item.section));
+            const answered = items.filter(({ item }) => Boolean(answers[item.id])).length;
+            return { ...g, items, answered };
+          })
+          .filter((g) => g.items.length > 0);
+
+        const activeGroup =
+          groups.find((g) => g.secs.includes(q.section)) || groups[0];
+
+        return (
+          <div className="mx-auto w-full max-w-6xl px-4 pt-3.5 sm:px-6">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3.5 py-2.5">
+              {groups.length > 1 && (
+                <div className="mb-2.5 flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] pb-2">
+                  {groups.map((g) => {
+                    const isActive = g.id === activeGroup.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => onChangeIndex(g.items[0].idx)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          isActive
+                            ? "bg-[var(--ink)] text-[var(--bg-canvas)]"
+                            : "bg-[var(--bg-soft)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        <span>{g.label}</span>
+                        <span
+                          className={`tabular-nums ${
+                            isActive ? "opacity-80" : "text-[var(--ink-faint)]"
+                          }`}
+                        >
+                          {g.answered}/{g.items.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex max-h-[76px] flex-wrap items-center gap-1 overflow-y-auto pr-1">
+                {activeGroup.items.map(({ item, idx }) => {
+                  const ans = answers[item.id];
+                  const isCur = idx === index;
+                  let pill = "bg-[var(--bg-canvas)] border border-[var(--border)] text-[var(--ink-muted)] hover:border-[var(--brand)]";
+                  if (isCur) {
+                    pill = "bg-[var(--brand)] text-white border border-[var(--brand)] font-bold";
+                  } else if (ans && isLearn) {
+                    pill =
+                      ans === item.answer
+                        ? "bg-[var(--ok-soft)] border border-[var(--ok-border)] text-[var(--ok)] font-semibold"
+                        : "bg-[var(--err-soft)] border border-[var(--err-border)] text-[var(--err)] font-semibold";
+                  } else if (ans) {
+                    pill = "bg-[var(--brand-soft)] border border-[var(--brand-border)] text-[var(--brand)] font-semibold";
+                  }
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onChangeIndex(idx)}
+                      className={`h-7 min-w-8 rounded-md px-1.5 text-[11px] tabular-nums transition-colors cursor-pointer ${pill}`}
+                    >
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Main Stage */}
       <div className="flex-1">
