@@ -26,8 +26,37 @@ loadEnvFile();
 
 const app = express();
 
+app.disable("x-powered-by");
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
+
+// Baseline security headers on all responses
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
+
+// Prevent browser/proxy caching on auth, profile, AI, and health API endpoints
+function noStore(_req, res, next) {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Pragma", "no-cache");
+  next();
+}
+
+function sendServerError(res, context, err) {
+  console.error(`[useptin:${context}]`, err);
+  return res.status(500).json({
+    ok: false,
+    error: "Terjadi gangguan sementara pada server. Silakan coba lagi sebentar."
+  });
+}
+
+function extractClientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return (fwd || String(req.socket?.remoteAddress || "")).slice(0, 64);
+}
 
 // Clean JSON 400 on malformed request body
 app.use((err, _req, res, next) => {
@@ -155,7 +184,7 @@ function selectListeningBalanced(db, count, difficulty, excludeSet) {
 }
 
 // ================= API Routes =================
-app.get("/api/health", async (_req, res) => {
+app.get("/api/health", noStore, async (_req, res) => {
   try {
     const db = await getDb();
     const totalQuestions = queryOne(db, "SELECT COUNT(*) AS c FROM questions")?.c || 0;
@@ -167,7 +196,7 @@ app.get("/api/health", async (_req, res) => {
       aiConfigured: Boolean((process.env.GEMINI_API_KEY || "").trim())
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "health", err);
   }
 });
 
@@ -201,7 +230,7 @@ app.get("/api/meta", async (_req, res) => {
       sources
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, "meta", err);
   }
 });
 
@@ -211,7 +240,7 @@ app.get("/api/dictionary", async (_req, res) => {
     const entries = queryAll(db, "SELECT word, meaning, category FROM dictionary ORDER BY word");
     res.json({ entries });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, "dictionary", err);
   }
 });
 
@@ -288,7 +317,7 @@ app.post("/api/quiz", async (req, res) => {
 
     res.json(hydrateBundle(db, selectedRows));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, "quiz", err);
   }
 });
 
@@ -301,7 +330,7 @@ app.post("/api/questions/by-ids", async (req, res) => {
     const rows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
     res.json(hydrateBundle(db, rows));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, "questions-by-ids", err);
   }
 });
 
@@ -311,7 +340,7 @@ app.post("/api/attempts", (req, res) => {
     appendAttempts(clientId, attempts);
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "attempts", err);
   }
 });
 
@@ -322,38 +351,38 @@ function extractBearerToken(req) {
 }
 
 // ================= User Profile Auth & Sync Routes =================
-app.post("/api/auth/register", async (req, res) => {
+app.post("/api/auth/register", noStore, async (req, res) => {
   try {
     const { username, pin, initialState } = req.body || {};
     const result = await registerUser({ username, pin, initialState });
     if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(result.status).json({ ok: true, ...result.data });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "auth-register", err);
   }
 });
 
-app.post("/api/auth/login", async (req, res) => {
+app.post("/api/auth/login", noStore, async (req, res) => {
   try {
     const { username, pin } = req.body || {};
-    const result = await loginUser({ username, pin });
+    const result = await loginUser({ username, pin, clientIp: extractClientIp(req) });
     if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
     res.status(result.status).json({ ok: true, ...result.data });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "auth-login", err);
   }
 });
 
-app.post("/api/auth/logout", async (req, res) => {
+app.post("/api/auth/logout", noStore, async (req, res) => {
   try {
     await logoutSession(extractBearerToken(req));
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "auth-logout", err);
   }
 });
 
-app.get("/api/profile/me", async (req, res) => {
+app.get("/api/profile/me", noStore, async (req, res) => {
   try {
     const resolved = await resolveSessionUser(extractBearerToken(req));
     if (!resolved) {
@@ -361,17 +390,17 @@ app.get("/api/profile/me", async (req, res) => {
     }
     res.json({ ok: true, ...resolved });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "profile-me", err);
   }
 });
 
-app.put("/api/profile/sync", async (req, res) => {
+app.put("/api/profile/sync", noStore, async (req, res) => {
   try {
     const result = await syncUserState(extractBearerToken(req), req.body?.state);
     if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
     res.json(result.data);
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "profile-sync", err);
   }
 });
 
@@ -383,23 +412,21 @@ async function resolveAiActorKey(req) {
     if (resolved?.user?.username) return `user:${resolved.user.username}`;
   }
   const cid = String(req.body?.clientId || req.query?.clientId || "").trim().slice(0, 48);
-  const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "local")
-    .split(",")[0]
-    .trim();
+  const ip = extractClientIp(req) || "local";
   return cid ? `cid:${cid}` : `ip:${ip}`;
 }
 
-app.get("/api/ai/status", async (req, res) => {
+app.get("/api/ai/status", noStore, async (req, res) => {
   try {
     const actorKey = await resolveAiActorKey(req);
     const status = await getAiConfigStatus(actorKey);
     res.json({ ok: true, ...status });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "ai-status", err);
   }
 });
 
-app.post("/api/ai/chat", async (req, res) => {
+app.post("/api/ai/chat", noStore, async (req, res) => {
   try {
     const actorKey = await resolveAiActorKey(req);
     const { message, history, questionContext } = req.body || {};
@@ -413,7 +440,7 @@ app.post("/api/ai/chat", async (req, res) => {
     }
     res.json(result.data);
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    sendServerError(res, "ai-chat", err);
   }
 });
 

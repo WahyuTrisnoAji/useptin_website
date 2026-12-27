@@ -35,8 +35,18 @@ const SCHEMA_STATEMENTS = [
     bucket TEXT PRIMARY KEY,
     used INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS login_attempts (
+    key TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT,
+    updated_at TEXT NOT NULL
   )`
 ];
+
+const MAX_USER_LOGIN_FAILURES = 6;
+const MAX_IP_LOGIN_FAILURES = 15;
+const LOGIN_LOCKOUT_MS = 10 * 60 * 1000; // 10 minutes
 
 let storePromise = null;
 
@@ -301,13 +311,94 @@ export async function registerUser({ username: rawUsername, pin: rawPin, initial
   };
 }
 
-export async function loginUser({ username: rawUsername, pin: rawPin }) {
+async function checkLoginLockout(store, keys) {
+  const nowMs = Date.now();
+  for (const key of keys) {
+    if (!key) continue;
+    const row = await store.queryOne(
+      "SELECT failures, locked_until FROM login_attempts WHERE key = ?",
+      [key]
+    );
+    if (row?.locked_until) {
+      const untilMs = Date.parse(String(row.locked_until));
+      if (Number.isFinite(untilMs) && untilMs > nowMs) {
+        const waitMin = Math.max(1, Math.ceil((untilMs - nowMs) / 60000));
+        return {
+          locked: true,
+          error: `Terlalu banyak percobaan PIN salah. Tunggu ${waitMin} menit lalu coba lagi.`
+        };
+      }
+    }
+  }
+  return { locked: false };
+}
+
+async function recordLoginFailure(store, key, maxFailures) {
+  if (!key) return { locked: false, remaining: maxFailures };
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const cutoffIso = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+
+  await store.run("DELETE FROM login_attempts WHERE updated_at < ?", [cutoffIso]);
+
+  const row = await store.queryOne(
+    "SELECT failures, locked_until FROM login_attempts WHERE key = ?",
+    [key]
+  );
+
+  // If a prior lockout already expired, restart failure counter cleanly
+  let prevFailures = Number(row?.failures) || 0;
+  if (row?.locked_until && Date.parse(String(row.locked_until)) <= now.getTime()) {
+    prevFailures = 0;
+  }
+
+  const nextFailures = prevFailures + 1;
+  const lockedUntil =
+    nextFailures >= maxFailures
+      ? new Date(now.getTime() + LOGIN_LOCKOUT_MS).toISOString()
+      : null;
+
+  await store.run(
+    `INSERT INTO login_attempts (key, failures, locked_until, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       failures = excluded.failures,
+       locked_until = excluded.locked_until,
+       updated_at = excluded.updated_at`,
+    [key, nextFailures, lockedUntil, nowIso]
+  );
+
+  return {
+    locked: Boolean(lockedUntil),
+    remaining: Math.max(0, maxFailures - nextFailures)
+  };
+}
+
+async function clearLoginFailures(store, key) {
+  if (!key) return;
+  await store.run("DELETE FROM login_attempts WHERE key = ?", [key]);
+}
+
+export async function loginUser({ username: rawUsername, pin: rawPin, clientIp = "" }) {
   const check = validateCredentials(rawUsername, rawPin);
   if (!check.ok) return { status: 400, error: check.error };
 
   const store = await getUsersDb();
+  const userKey = `user:${check.username}`;
+  const cleanIp = String(clientIp || "").trim().slice(0, 64);
+  const ipKey = cleanIp ? `ip:${cleanIp}` : "";
+
+  const lockState = await checkLoginLockout(store, [userKey, ipKey]);
+  if (lockState.locked) {
+    return { status: 429, error: lockState.error };
+  }
+
   const row = await store.queryOne("SELECT * FROM users WHERE username = ?", [check.username]);
   if (!row) {
+    if (ipKey) {
+      await recordLoginFailure(store, ipKey, MAX_IP_LOGIN_FAILURES);
+      await store.persist();
+    }
     return {
       status: 404,
       error: `Username "@${check.username}" belum terdaftar. Buat profil baru dulu di tab Buat Profil.`
@@ -315,12 +406,23 @@ export async function loginUser({ username: rawUsername, pin: rawPin }) {
   }
 
   if (!verifyPin(check.pin, String(row.pin_salt), String(row.pin_hash))) {
+    const userFail = await recordLoginFailure(store, userKey, MAX_USER_LOGIN_FAILURES);
+    if (ipKey) await recordLoginFailure(store, ipKey, MAX_IP_LOGIN_FAILURES);
+    await store.persist();
+
+    if (userFail.locked) {
+      return {
+        status: 429,
+        error: "Terlalu banyak percobaan PIN salah. Akun dikunci sementara selama 10 menit."
+      };
+    }
     return {
       status: 401,
-      error: `PIN salah untuk akun "@${check.username}".`
+      error: `PIN salah untuk akun "@${check.username}" (sisa ${userFail.remaining} percobaan sebelum jeda 10 menit).`
     };
   }
 
+  await clearLoginFailures(store, userKey);
   const session = await createSessionToken(store, String(row.id));
   await store.persist();
 
