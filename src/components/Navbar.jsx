@@ -34,9 +34,11 @@ export default function Navbar({
           onClick={() => onSelectView("practice")}
           className="flex items-center gap-2.5 text-left cursor-pointer group"
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ink)] text-[var(--bg-canvas)] font-display font-extrabold text-xs shadow-xs transition-transform group-hover:scale-105">
-            u
-          </span>
+          <img
+            src="/favicon.svg"
+            alt="useptin logo"
+            className="h-7 w-7 rounded-lg shadow-xs transition-transform group-hover:scale-105 dark:ring-1 dark:ring-[var(--border-strong)]"
+          />
           <span className="font-display text-[16px] font-bold tracking-tight text-[var(--ink)]">
             usept<span className="text-[var(--brand)]">in</span>
           </span>
