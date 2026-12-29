@@ -242,11 +242,19 @@ export async function requestQuestionExplanation({ token, clientId, questionId }
 
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch("/api/ai/explain-question", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ clientId, questionId: id })
-  });
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
+  let res;
+  try {
+    res = await fetch("/api/ai/explain-question", {
+      method: "POST",
+      headers,
+      signal: controller?.signal,
+      body: JSON.stringify({ clientId, questionId: id })
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   let data = {};
   try {
     data = await res.json();

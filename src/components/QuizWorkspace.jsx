@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Check, X, Clock, CheckCircle2, AlertCircle } from "lucide-react";
 import { sectionLabel, sectionPromptHint } from "../lib/quizBuilder.js";
@@ -67,7 +67,15 @@ export default function QuizWorkspace({
   const [copiedNoteId, setCopiedNoteId] = useState(null);
   const [deepExplains, setDeepExplains] = useState({});
   const [enrichingIds, setEnrichingIds] = useState({});
-  const [attemptedEnrichIds, setAttemptedEnrichIds] = useState({});
+  const requestedIdsRef = useRef(new Set());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Calculate current correct streak in Mode Belajar
   let streak = 0;
@@ -86,38 +94,41 @@ export default function QuizWorkspace({
     setPendingAiPrompt(null);
   }, [q.id]);
 
-  // Auto-generate & permanently cache bespoke explanation when user answers an uncached question
+  // Silent background prefetch for current + next question while user is reading in Mode Santai!
+  // By the time the user clicks an option, the bespoke AI explanation is already ready (0ms wait).
   useEffect(() => {
-    if (!showFeedback || !q?.id) return;
-    if (q.aiExplain || deepExplains[q.id] || enrichingIds[q.id] || attemptedEnrichIds[q.id]) return;
+    if (!isLearn) return;
+    const targets = [questions[index], questions[index + 1]].filter(
+      (item) => item?.id && !item.aiExplain && !requestedIdsRef.current.has(item.id)
+    );
+    if (targets.length === 0) return;
 
-    let alive = true;
-    setEnrichingIds((prev) => ({ ...prev, [q.id]: true }));
-    setAttemptedEnrichIds((prev) => ({ ...prev, [q.id]: true }));
+    for (const item of targets) {
+      const qid = item.id;
+      requestedIdsRef.current.add(qid);
+      setEnrichingIds((prev) => ({ ...prev, [qid]: true }));
 
-    requestQuestionExplanation({ token: authToken, clientId, questionId: q.id })
-      .then((res) => {
-        if (alive && res?.aiExplain) {
-          setDeepExplains((prev) => ({ ...prev, [q.id]: res.aiExplain }));
-        }
-      })
-      .catch(() => {
-        // Silent graceful fallback to instant local breakdown
-      })
-      .finally(() => {
-        if (alive) {
-          setEnrichingIds((prev) => {
-            const next = { ...prev };
-            delete next[q.id];
-            return next;
-          });
-        }
-      });
-
-    return () => {
-      alive = false;
-    };
-  }, [showFeedback, q?.id, q?.aiExplain, authToken, clientId, deepExplains, enrichingIds, attemptedEnrichIds]);
+      requestQuestionExplanation({ token: authToken, clientId, questionId: qid })
+        .then((res) => {
+          if (mountedRef.current && res?.aiExplain) {
+            setDeepExplains((prev) => ({ ...prev, [qid]: res.aiExplain }));
+          }
+        })
+        .catch(() => {
+          // Graceful fallback to local breakdown; spinner always clears in finally
+        })
+        .finally(() => {
+          if (mountedRef.current) {
+            setEnrichingIds((prev) => {
+              if (!prev[qid]) return prev;
+              const next = { ...prev };
+              delete next[qid];
+              return next;
+            });
+          }
+        });
+    }
+  }, [isLearn, index, questions, authToken, clientId]);
 
   useEffect(() => () => stopSpeaking(), []);
 

@@ -88,23 +88,14 @@ export default function EvaluationSheet({
     }
   }
 
-  // Smoothly auto-enrich up to 5 uncached wrong questions on small sessions (never floods on 140-Q tryout)
+  // Smoothly auto-enrich up to 5 uncached wrong questions in parallel (never floods on 140-Q tryout)
   useEffect(() => {
     const uncachedWrong = questions
       .filter((q) => answers[q.id] !== q.answer && !q.aiExplain && !deepExplains[q.id])
       .slice(0, 5);
     if (uncachedWrong.length === 0) return;
 
-    let cancelled = false;
-    (async () => {
-      for (const q of uncachedWrong) {
-        if (cancelled) break;
-        await enrichSingleQuestion(q.id);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    Promise.allSettled(uncachedWrong.map((q) => enrichSingleQuestion(q.id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
 

@@ -552,13 +552,13 @@ function buildDeepQuestionUserPrompt(question, passage, track) {
     const body = passage.paragraphs
       .map((p, idx) => `[Paragraf ${idx + 1}] ${p}`)
       .join("\n")
-      .slice(0, 2600);
+      .slice(0, 1600);
     blocks.push(`Teks Bacaan (${passage.title || ""}):\n${body}`);
   } else if (track?.lines?.length) {
     const body = track.lines
       .map((l) => `${l.speaker}: ${l.text}`)
       .join("\n")
-      .slice(0, 1800);
+      .slice(0, 1200);
     blocks.push(`Transkrip Audio (${track.title || ""}):\n${body}`);
   }
 
@@ -634,8 +634,8 @@ export async function generateQuestionExplanation({
       apiKey,
       systemText: buildDeepQuestionSystemPrompt(),
       contents: [{ role: "user", parts: [{ text: buildDeepQuestionUserPrompt(question, passage, track) }] }],
-      maxOutputTokens: 1400,
-      timeoutMs: 24000,
+      maxOutputTokens: 950,
+      timeoutMs: 12000,
       responseMimeType: "application/json",
       modelList: FAST_EXPLAIN_MODELS
     });
