@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { ArrowLeft, ArrowRight, Check, Plus, X, Clock, CheckCircle2, AlertCircle, NotebookPen } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, X, Clock, CheckCircle2, AlertCircle } from "lucide-react";
 import { sectionLabel, sectionPromptHint } from "../lib/quizBuilder.js";
 import { resolveGrammarFormula } from "../lib/grammarFormula.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 import { stopSpeaking } from "../lib/speech.js";
 import RichText from "./RichText.jsx";
 import AudioBar from "./AudioBar.jsx";
-import GrammarFormulaBox, { HighlightedSentence } from "./GrammarFormulaBox.jsx";
+import GrammarFormulaBox from "./GrammarFormulaBox.jsx";
 import AiTutorBox from "./AiTutorBox.jsx";
+import AnswerExplanationFlow from "./AnswerExplanationFlow.jsx";
 import { SlidingNumber, TransitionPanel } from "./ui/MotionPrimitives.jsx";
 
 const RIGHT_QUIPS = [
@@ -61,6 +62,8 @@ export default function QuizWorkspace({
 
   const [confirmExit, setConfirmExit] = useState(false);
   const [fbTab, setFbTab] = useState("core");
+  const [pendingAiPrompt, setPendingAiPrompt] = useState(null);
+  const [copiedNoteId, setCopiedNoteId] = useState(null);
 
   // Calculate current correct streak in Mode Belajar
   let streak = 0;
@@ -76,6 +79,7 @@ export default function QuizWorkspace({
 
   useEffect(() => {
     setFbTab("core");
+    setPendingAiPrompt(null);
   }, [q.id]);
 
   useEffect(() => () => stopSpeaking(), []);
@@ -135,20 +139,37 @@ export default function QuizWorkspace({
       track,
       globalDictMap
     });
-    const hasDetailsTab = Boolean(
-      breakdown.indonesianTranslation || track || breakdown.detectedVocab.length > 0
-    );
     const hasNote = Boolean((personalNotes[q.id] || "").trim());
 
     const tabs = [
-      { id: "core", label: "Inti" },
+      { id: "core", label: "Pembahasan" },
       { id: "formula", label: "Rumus" },
-      ...(hasDetailsTab
-        ? [{ id: "details", label: track ? "Rekaman & Kata" : "Arti & Kata" }]
-        : []),
+      ...(track ? [{ id: "details", label: "Teks Rekaman" }] : []),
       { id: "ai", label: "Tanya AI" },
       { id: "note", label: "Catatan", dot: hasNote }
     ];
+
+    function handleCopyCasualNote() {
+      const clean = String(breakdown.casualAiNote || "")
+        .replace(/`/g, "")
+        .replace(/\*\*/g, "")
+        .trim();
+      if (!clean) return;
+      const existing = String(personalNotes[q.id] || "").trim();
+      const nextVal = existing ? `${existing}\n- ${clean}` : `- ${clean}`;
+      onSavePersonalNote(q.id, nextVal);
+      setCopiedNoteId(q.id);
+      setTimeout(() => setCopiedNoteId((c) => (c === q.id ? null : c)), 1600);
+    }
+
+    function handleAskAiTranslate() {
+      setPendingAiPrompt(
+        !isRight && userAns
+          ? `Bedah soal ini dengan urutan: jawaban benar (${q.answer}), arti kalimat & kosakata penting, kunci memahami tipe soalnya (kenapa bukan ${userAns}), lalu catatan santai untuk ditulis di buku.`
+          : `Berikan arti kalimat & kosakata penting soal ini, kunci memahami tipe soalnya, lalu catatan santai untuk ditulis di buku.`
+      );
+      setFbTab("ai");
+    }
 
     const aiQuestionContext = {
       section: sectionLabel(q.section),
@@ -167,14 +188,12 @@ export default function QuizWorkspace({
 
     const aiQuickPrompts = isRight
       ? [
-          "Kenapa pilihan lainnya salah?",
-          "Apa poin penting yang layak dicatat di buku?",
-          "Terjemahkan kalimat & kata penting soal ini"
+          "Berikan arti kalimat, kosakata penting, & catatan santai untuk buku",
+          "Kenapa pilihan lainnya salah?"
         ]
       : [
-          `Kenapa bukan pilihan ${userAns}?`,
-          "Apa 2 poin paling penting yang harus saya catat di buku?",
-          "Jelasin pakai bahasa yang lebih sederhana"
+          `Bedah lengkap: kenapa ${q.answer} bukan ${userAns}, artinya, & catatan santai untuk buku`,
+          "Terjemahkan kalimat & kosakata penting soal ini"
         ];
 
     return (
@@ -184,7 +203,7 @@ export default function QuizWorkspace({
           isRight ? "animate-pop" : "animate-wiggle"
         }`}
       >
-        {/* Clean, Scannable Verdict Header */}
+        {/* Clean, Scannable Ordered Verdict Header */}
         <div className="mb-4">
           <div
             className={`flex items-center gap-2 font-display text-[17px] font-bold ${
@@ -203,19 +222,29 @@ export default function QuizWorkspace({
             </span>
           </div>
 
-          {!isRight && userAns && (
-            <p className="mt-1.5 mb-0 text-[14px] leading-relaxed text-[var(--ink-muted)]">
-              Kamu pilih{" "}
-              <span className="font-semibold text-[var(--err)]">
-                {userAns} ({q.options[userAns]})
-              </span>{" "}
-              · seharusnya{" "}
-              <span className="font-semibold text-[var(--ok)]">
-                {q.answer} ({q.options[q.answer]})
-              </span>
-              .
-            </p>
-          )}
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[14px] text-[var(--ink)]">
+            <span className="font-semibold text-[var(--ink-muted)]">No. {index + 1} —</span>
+            {isRight ? (
+              <>
+                <span>Jawabanmu:</span>
+                <code className="rounded-md border border-[var(--ok-border)] bg-[var(--ok-soft)] px-2 py-0.5 font-mono text-[13px] font-semibold text-[var(--ok)]">
+                  {q.answer}. {q.options[q.answer]}
+                </code>
+              </>
+            ) : (
+              <>
+                <span>Jawabanmu:</span>
+                <code className="rounded-md border border-[var(--err-border)] bg-[var(--err-soft)] px-2 py-0.5 font-mono text-[13px] font-semibold text-[var(--err)]">
+                  {userAns}
+                </code>
+                <span className="text-[var(--ink-faint)]">|</span>
+                <span>Benar:</span>
+                <code className="rounded-md border border-[var(--ok-border)] bg-[var(--ok-soft)] px-2 py-0.5 font-mono text-[13px] font-semibold text-[var(--ok)]">
+                  {q.answer}. {q.options[q.answer]}
+                </code>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Clean Minimal Tab Bar with Motion Primitives gliding underline */}
@@ -258,83 +287,17 @@ export default function QuizWorkspace({
         <div className="pt-5">
           <TransitionPanel activeKey={`${q.id}-${fbTab}`}>
           {fbTab === "core" && (
-            <div className="space-y-4">
-              {/* Direct Before -> After comparison of THIS exact question */}
-              {breakdown.beforeAfter?.rightLine && (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-soft)]/55 p-3.5 space-y-1.5 text-[14.5px] leading-[1.65]">
-                  <div className="flex items-start gap-2">
-                    <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
-                      <Check className="h-3 w-3" />
-                    </span>
-                    <p className="m-0 text-[var(--ink)]">
-                      <HighlightedSentence text={breakdown.beforeAfter.rightLine} tone="ok" />
-                    </p>
-                  </div>
-                  {breakdown.beforeAfter.wrongLine && (
-                    <div className="flex items-start gap-2">
-                      <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
-                        <X className="h-3 w-3" />
-                      </span>
-                      <p className="m-0 text-[var(--ink-muted)]">
-                        <HighlightedSentence text={breakdown.beforeAfter.wrongLine} tone="err" />
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Main explanation: generous 15.5px comfortable prose */}
-              <p className="m-0 text-[15.5px] leading-[1.8] text-[var(--ink)]">
-                {q.quickNote}
-              </p>
-
-              {/* Ready-to-write notebook takeaway */}
-              {breakdown.notebookPoints.length > 0 && (
-                <div className="rounded-xl border border-[var(--brand-border)] bg-[var(--brand-soft)]/45 p-3.5">
-                  <div className="mb-1 inline-flex items-center gap-1.5 text-xs font-bold text-[var(--brand)]">
-                    <NotebookPen className="h-3.5 w-3.5" />
-                    <span>Poin untuk dicatat di buku</span>
-                  </div>
-                  <ul className="m-0 list-disc space-y-1 pl-4 text-[13.5px] leading-relaxed text-[var(--ink)]">
-                    {breakdown.notebookPoints.map((pt, i) => (
-                      <li key={i}>{pt}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* 1-Line Formula Curiosity Strip — invites 1-click dive into "Rumus" tab */}
-              {formulaInfo && (
-                <button
-                  type="button"
-                  onClick={() => setFbTab("formula")}
-                  className="group flex w-full flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border)] pt-4 text-left cursor-pointer"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-medium text-[var(--ink-faint)]">Aturan umum:</span>
-                    <span className="rounded-md bg-[var(--bg-soft)] px-2.5 py-0.5 text-[13px] font-semibold text-[var(--ink)]">
-                      {formulaInfo.title}
-                    </span>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--brand)] group-hover:underline">
-                    <span>Bedah rumus</span>
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </button>
-              )}
-
-              {/* Quick jump to Listening transcript when applicable */}
-              {track && (
-                <button
-                  type="button"
-                  onClick={() => setFbTab("details")}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--brand)] cursor-pointer"
-                >
-                  <span>Baca teks rekaman audio</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+            <AnswerExplanationFlow
+              question={q}
+              breakdown={breakdown}
+              isWordSaved={isWordSaved}
+              onSaveWord={onSaveWord}
+              onCopyNote={handleCopyCasualNote}
+              copiedNote={copiedNoteId === q.id}
+              onOpenFormula={formulaInfo ? () => setFbTab("formula") : undefined}
+              onAskAiTranslate={handleAskAiTranslate}
+              onOpenTranscript={track ? () => setFbTab("details") : undefined}
+            />
           )}
 
           {fbTab === "formula" && (
@@ -350,86 +313,37 @@ export default function QuizWorkspace({
             </div>
           )}
 
-          {fbTab === "details" && (
-            <div className="space-y-5">
-              {breakdown.indonesianTranslation && (
-                <div>
-                  <div className="mb-1 text-xs font-medium text-[var(--ink-faint)]">
-                    Terjemahan
-                  </div>
-                  <p className="m-0 text-[15px] leading-[1.75] text-[var(--ink)]">
-                    {breakdown.indonesianTranslation}
-                  </p>
-                </div>
-              )}
-
-              {track && (
-                <div className={breakdown.indonesianTranslation ? "border-t border-[var(--border)] pt-4" : ""}>
-                  <div className="mb-2.5 text-xs font-medium text-[var(--ink-faint)]">
-                    Teks rekaman
-                  </div>
-                  {isDialogue ? (
-                    <div className="space-y-2">
-                      {track.lines.map((l, i) => {
-                        const isSecond = /woman|student/i.test(l.speaker);
-                        return (
-                          <div key={i} className={`flex ${isSecond ? "justify-end" : "justify-start"}`}>
-                            <div
-                              className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
-                                isSecond
-                                  ? "bg-[var(--brand-soft)] text-[var(--ink)] rounded-br-sm"
-                                  : "bg-[var(--bg-soft)] text-[var(--ink)] rounded-bl-sm"
-                              }`}
-                            >
-                              <strong className="block text-[11px] font-semibold text-[var(--ink-muted)]">
-                                {l.speaker}
-                              </strong>
-                              {l.text}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="m-0 text-[14.5px] leading-[1.75] text-[var(--ink)]">
-                      {track.lines.map((l) => l.text).join(" ")}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {breakdown.detectedVocab.length > 0 && (
-                <div className={breakdown.indonesianTranslation || track ? "border-t border-[var(--border)] pt-4" : ""}>
-                  <div className="mb-2.5 text-xs font-medium text-[var(--ink-faint)]">
-                    Kosakata penting (klik untuk simpan)
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {breakdown.detectedVocab.map((v, idx) => {
-                      const saved = isWordSaved(v.word);
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => onSaveWord(v.word, v.meaning, sectionLabel(q.section))}
-                          disabled={saved}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
-                            saved
-                              ? "border-[var(--ok-border)] bg-[var(--ok-soft)] text-[var(--ok)]"
-                              : "border-[var(--border)] bg-[var(--bg-soft)] text-[var(--ink)] hover:border-[var(--brand)]"
+          {fbTab === "details" && track && (
+            <div className="space-y-3">
+              <div className="text-xs font-medium text-[var(--ink-faint)]">
+                Teks rekaman audio
+              </div>
+              {isDialogue ? (
+                <div className="space-y-2">
+                  {track.lines.map((l, i) => {
+                    const isSecond = /woman|student/i.test(l.speaker);
+                    return (
+                      <div key={i} className={`flex ${isSecond ? "justify-end" : "justify-start"}`}>
+                        <div
+                          className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed ${
+                            isSecond
+                              ? "bg-[var(--brand-soft)] text-[var(--ink)] rounded-br-sm"
+                              : "bg-[var(--bg-soft)] text-[var(--ink)] rounded-bl-sm"
                           }`}
                         >
-                          <span className="font-semibold">{v.word}</span>
-                          <span className="text-[var(--ink-muted)]">= {v.meaning}</span>
-                          {saved ? (
-                            <Check className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
+                          <strong className="block text-[11px] font-semibold text-[var(--ink-muted)]">
+                            {l.speaker}
+                          </strong>
+                          {l.text}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+              ) : (
+                <p className="m-0 text-[14.5px] leading-[1.75] text-[var(--ink)]">
+                  {track.lines.map((l) => l.text).join(" ")}
+                </p>
               )}
             </div>
           )}
@@ -442,6 +356,8 @@ export default function QuizWorkspace({
                 clientId={clientId}
                 questionContext={aiQuestionContext}
                 quickPrompts={aiQuickPrompts}
+                autoPrompt={pendingAiPrompt}
+                onConsumedAutoPrompt={() => setPendingAiPrompt(null)}
                 placeholder="Tanya kenapa jawabannya ini..."
                 compact
               />

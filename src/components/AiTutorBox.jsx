@@ -1,56 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, Loader2, Sparkles, KeyRound } from "lucide-react";
 import { fetchAiStatus, sendAiTutorMessage } from "../lib/api.js";
-
-/**
- * Lightweight inline formatter: renders **bold** spans and clean paragraphs/bullets
- * so AI answers read comfortably without raw markdown asterisks.
- */
-function FormattedReply({ text }) {
-  const lines = String(text || "").split(/\r?\n/);
-
-  function renderInline(str) {
-    return str.split(/(\*\*.*?\*\*|\*[^*\n]+?\*)/g).map((part, i) => {
-      if (part.startsWith("**") && part.endsWith("**")) {
-        return (
-          <strong key={i} className="font-semibold text-[var(--ink)]">
-            {part.slice(2, -2)}
-          </strong>
-        );
-      }
-      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-        return (
-          <em key={i} className="italic text-[var(--ink)]">
-            {part.slice(1, -1)}
-          </em>
-        );
-      }
-      return <React.Fragment key={i}>{part}</React.Fragment>;
-    });
-  }
-
-  return (
-    <div className="space-y-1.5 text-[14.5px] leading-[1.7] text-[var(--ink)]">
-      {lines.map((raw, idx) => {
-        const line = raw.trim();
-        if (!line) return null;
-        if (/^[-•*]\s+/.test(line)) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--brand)]" />
-              <span>{renderInline(line.replace(/^[-•*]\s+/, ""))}</span>
-            </div>
-          );
-        }
-        return (
-          <p key={idx} className="m-0">
-            {renderInline(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
-}
+import TutorMarkdown from "./TutorMarkdown.jsx";
 
 /**
  * Clean, zero-clutter AI Tutor thread usable both inline (inside Quiz Feedback "Tanya AI" tab)
@@ -61,6 +12,8 @@ export default function AiTutorBox({
   clientId,
   questionContext = null,
   quickPrompts = [],
+  autoPrompt = null,
+  onConsumedAutoPrompt,
   placeholder = "Tanya apa saja soal bahasa Inggris / USEPT...",
   compact = false
 }) {
@@ -71,6 +24,7 @@ export default function AiTutorBox({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const scrollRef = useRef(null);
+  const autoFiredRef = useRef(null);
 
   async function refreshStatus() {
     setCheckingStatus(true);
@@ -94,6 +48,15 @@ export default function AiTutorBox({
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (!autoPrompt || sending || autoFiredRef.current === autoPrompt) return;
+    if (status && (status.configured === false || status.serverUnavailable)) return;
+    autoFiredRef.current = autoPrompt;
+    onConsumedAutoPrompt?.();
+    submitPrompt(autoPrompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPrompt, status]);
 
   async function submitPrompt(rawText) {
     const text = String(rawText || "").trim();
@@ -231,7 +194,7 @@ export default function AiTutorBox({
                 </div>
               ) : (
                 <div className="max-w-[94%] rounded-2xl rounded-bl-sm border border-[var(--border)] bg-[var(--bg-soft)]/70 px-4 py-3">
-                  <FormattedReply text={m.text} />
+                  <TutorMarkdown text={m.text} />
                 </div>
               )}
             </div>

@@ -2,26 +2,22 @@ import React, { useEffect, useState } from "react";
 import {
   ArrowLeft,
   BookOpenText,
-  Check,
   ChevronDown,
   ChevronUp,
-  Copy,
   Home,
-  NotebookPen,
-  Plus,
   Printer,
   RotateCcw,
   Sparkles,
   CheckCircle2,
-  AlertCircle,
-  X
+  AlertCircle
 } from "lucide-react";
 import { sectionLabel } from "../lib/quizBuilder.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 import RichText from "./RichText.jsx";
 import MemeReaction from "./MemeReaction.jsx";
-import GrammarFormulaBox, { HighlightedSentence } from "./GrammarFormulaBox.jsx";
+import GrammarFormulaBox from "./GrammarFormulaBox.jsx";
 import AiTutorBox from "./AiTutorBox.jsx";
+import AnswerExplanationFlow from "./AnswerExplanationFlow.jsx";
 
 function buildAiContext(q, userAns, passage, track) {
   let contextSnippet = "";
@@ -63,6 +59,7 @@ export default function EvaluationSheet({
   const [filter, setFilter] = useState("all");
   const [openPassages, setOpenPassages] = useState({});
   const [openAiCards, setOpenAiCards] = useState({});
+  const [aiAutoPrompts, setAiAutoPrompts] = useState({});
   const [copiedId, setCopiedId] = useState(null);
 
   const { label, questions, answers, correctCount, estScore, focusQuestionId } = result;
@@ -98,6 +95,17 @@ export default function EvaluationSheet({
     onSavePersonalNote(q.id, nextVal);
     setCopiedId(q.id);
     setTimeout(() => setCopiedId((cur) => (cur === q.id ? null : cur)), 1600);
+  }
+
+  function handleAskAiTranslate(q, userAns, isRight) {
+    setOpenAiCards((prev) => ({ ...prev, [q.id]: true }));
+    setAiAutoPrompts((prev) => ({
+      ...prev,
+      [q.id]:
+        !isRight && userAns
+          ? `Bedah soal ini dengan urutan: jawaban benar (${q.answer}), arti kalimat & kosakata penting, kunci memahami tipe soalnya (kenapa bukan ${userAns}), lalu catatan santai untuk ditulis di buku.`
+          : `Berikan arti kalimat & kosakata penting soal ini, kunci memahami tipe soalnya, lalu catatan santai untuk ditulis di buku.`
+    }));
   }
 
   return (
@@ -417,84 +425,23 @@ export default function EvaluationSheet({
                   </div>
                 )}
 
-                {/* DIRECT QUESTION-SPECIFIC BEFORE -> AFTER (for Written & Structure) */}
-                {breakdown.beforeAfter?.rightLine && (
-                  <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--bg-soft)]/55 p-3.5 space-y-2 text-[14.5px] leading-[1.65]">
-                    <div className="text-[11.5px] font-semibold text-[var(--ink-faint)]">
-                      Perbandingan pada soal ini
-                    </div>
-                    <div className="flex items-start gap-2">
-                      <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
-                        <Check className="h-3 w-3" />
-                      </span>
-                      <p className="m-0 text-[var(--ink)]">
-                        <HighlightedSentence text={breakdown.beforeAfter.rightLine} tone="ok" />
-                      </p>
-                    </div>
-                    {breakdown.beforeAfter.wrongLine && (
-                      <div className="flex items-start gap-2">
-                        <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
-                          <X className="h-3 w-3" />
-                        </span>
-                        <p className="m-0 text-[var(--ink-muted)]">
-                          <HighlightedSentence text={breakdown.beforeAfter.wrongLine} tone="err" />
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* CORE EXPLANATION */}
-                <div className="space-y-2 border-t border-[var(--border)] pt-3.5 text-[15px] leading-[1.75]">
-                  {breakdown.wrongPickNote && (
-                    <p className="m-0 text-[14px] font-medium text-[var(--ink-muted)]">
-                      {breakdown.wrongPickNote}
-                    </p>
-                  )}
-                  <p className="m-0 text-[var(--ink)]">{q.quickNote}</p>
-                  {breakdown.indonesianTranslation && (
-                    <p className="m-0 text-[13.5px] text-[var(--ink-muted)]">
-                      Arti: {breakdown.indonesianTranslation}
-                    </p>
-                  )}
+                {/* ORDERED 4-STEP EXPLANATION FLOW (Verdict -> Arti & Kosakata -> Kunci Soal -> Catatan Santai) */}
+                <div className="border-t border-[var(--border)] pt-4">
+                  <AnswerExplanationFlow
+                    question={q}
+                    breakdown={breakdown}
+                    questionNumber={num}
+                    showVerdictHeader
+                    isWordSaved={isWordSaved}
+                    onSaveWord={onSaveWord}
+                    onCopyNote={() => handleCopyPointsToNote(q, breakdown.notebookPoints)}
+                    copiedNote={copiedId === q.id}
+                    onAskAiTranslate={() => handleAskAiTranslate(q, userAns, isRight)}
+                  />
                 </div>
 
-                {/* READY-TO-WRITE NOTEBOOK TAKEAWAY BOX */}
-                {breakdown.notebookPoints.length > 0 && (
-                  <div className="mt-4 rounded-xl border border-[var(--brand-border)] bg-[var(--brand-soft)]/45 p-3.5">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--brand)]">
-                        <NotebookPen className="h-3.5 w-3.5" />
-                        <span>Poin untuk dicatat di buku</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyPointsToNote(q, breakdown.notebookPoints)}
-                        className="no-print inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold text-[var(--brand)] hover:bg-[var(--bg-card)] cursor-pointer"
-                      >
-                        {copiedId === q.id ? (
-                          <>
-                            <Check className="h-3 w-3" />
-                            <span>Tersalin ke catatan</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" />
-                            <span>Salin ke catatan</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <ul className="m-0 list-disc space-y-1 pl-4 text-[13.5px] leading-relaxed text-[var(--ink)]">
-                      {breakdown.notebookPoints.map((pt, i) => (
-                        <li key={i}>{pt}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
                 {/* COLLAPSIBLE GENERAL RULE & GRAMMAR TERMS */}
-                <div className="mt-3.5">
+                <div className="mt-4">
                   <GrammarFormulaBox
                     question={q}
                     userAnswer={userAns}
@@ -529,41 +476,15 @@ export default function EvaluationSheet({
                         compact
                         questionContext={buildAiContext(q, userAns, passage, track)}
                         quickPrompts={aiQuickPrompts}
+                        autoPrompt={aiAutoPrompts[q.id] || null}
+                        onConsumedAutoPrompt={() =>
+                          setAiAutoPrompts((prev) => ({ ...prev, [q.id]: null }))
+                        }
                         placeholder="Tanya bagian mana yang masih bikin bingung..."
                       />
                     </div>
                   )}
                 </div>
-
-                {/* CLICKABLE VOCAB CHIPS */}
-                {breakdown.detectedVocab.length > 0 && (
-                  <div className="mt-3.5 flex flex-wrap gap-1.5">
-                    {breakdown.detectedVocab.map((v, i) => {
-                      const saved = isWordSaved(v.word);
-                      return (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => onSaveWord(v.word, v.meaning, sectionLabel(q.section))}
-                          disabled={saved}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs cursor-pointer ${
-                            saved
-                              ? "border-[var(--ok-border)] bg-[var(--ok-soft)] text-[var(--ok)]"
-                              : "border-[var(--border)] bg-[var(--bg-canvas)] text-[var(--ink)] hover:border-[var(--brand)]"
-                          }`}
-                        >
-                          <span className="font-semibold">{v.word}</span>
-                          <span className="text-[var(--ink-muted)]">= {v.meaning}</span>
-                          {saved ? (
-                            <Check className="h-3 w-3" />
-                          ) : (
-                            <Plus className="h-3 w-3 text-[var(--brand)]" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
 
                 {/* PERSONAL NOTE */}
                 <div className="mt-3.5">

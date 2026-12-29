@@ -1,20 +1,18 @@
 import React, { useState } from "react";
 import {
   BookOpenText,
-  Check,
   ChevronDown,
   ChevronUp,
-  NotebookPen,
   Printer,
   RotateCcw,
-  Sparkles,
-  X
+  Sparkles
 } from "lucide-react";
 import { sectionLabel } from "../lib/quizBuilder.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 import RichText from "./RichText.jsx";
-import GrammarFormulaBox, { HighlightedSentence } from "./GrammarFormulaBox.jsx";
+import GrammarFormulaBox from "./GrammarFormulaBox.jsx";
 import AiTutorBox from "./AiTutorBox.jsx";
+import AnswerExplanationFlow from "./AnswerExplanationFlow.jsx";
 
 export default function MistakeNotebook({
   questions,
@@ -32,6 +30,25 @@ export default function MistakeNotebook({
 }) {
   const [openPassages, setOpenPassages] = useState({});
   const [openAiCards, setOpenAiCards] = useState({});
+  const [aiAutoPrompts, setAiAutoPrompts] = useState({});
+  const [copiedId, setCopiedId] = useState(null);
+
+  function handleCopyPoints(q, points) {
+    const joined = points.map((p) => `- ${p}`).join("\n");
+    const existing = String(personalNotes[q.id] || "").trim();
+    const nextVal = existing ? `${existing}\n${joined}` : joined;
+    onSavePersonalNote(q.id, nextVal);
+    setCopiedId(q.id);
+    setTimeout(() => setCopiedId((cur) => (cur === q.id ? null : cur)), 1600);
+  }
+
+  function handleAskAiTranslate(q) {
+    setOpenAiCards((p) => ({ ...p, [q.id]: true }));
+    setAiAutoPrompts((p) => ({
+      ...p,
+      [q.id]: `Bedah soal ini dengan urutan: jawaban benar (${q.answer}), arti kalimat & kosakata penting, kunci memahami tipe soalnya, lalu catatan santai untuk ditulis di buku.`
+    }));
+  }
 
   const items = questions.filter((q) => {
     const st = questionStats[q.id];
@@ -114,7 +131,7 @@ export default function MistakeNotebook({
                   </span>
                 </div>
 
-                <div className="mb-2.5 text-[16px] font-medium leading-relaxed text-[var(--ink)]">
+                <div className="mb-3.5 text-[16px] font-medium leading-relaxed text-[var(--ink)]">
                   <RichText
                     text={q.prompt}
                     isWritten={q.section === "written"}
@@ -125,10 +142,6 @@ export default function MistakeNotebook({
                     onSaveWord={onSaveWord}
                     category={sectionLabel(q.section)}
                   />
-                </div>
-
-                <div className="mb-3 text-sm font-semibold text-[var(--ok)]">
-                  Jawaban benar: {q.answer}. {q.options[q.answer]}
                 </div>
 
                 {passage && (
@@ -176,53 +189,20 @@ export default function MistakeNotebook({
                   </div>
                 )}
 
-                {breakdown.beforeAfter?.rightLine && (
-                  <div className="mb-3.5 rounded-xl border border-[var(--border)] bg-[var(--bg-soft)]/55 p-3 space-y-1.5 text-[14px] leading-[1.6]">
-                    <div className="flex items-start gap-2">
-                      <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--ok-soft)] text-[var(--ok)]">
-                        <Check className="h-3 w-3" />
-                      </span>
-                      <p className="m-0 text-[var(--ink)]">
-                        <HighlightedSentence text={breakdown.beforeAfter.rightLine} tone="ok" />
-                      </p>
-                    </div>
-                    {breakdown.beforeAfter.wrongLine && (
-                      <div className="flex items-start gap-2">
-                        <span className="mt-1 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[var(--err-soft)] text-[var(--err)]">
-                          <X className="h-3 w-3" />
-                        </span>
-                        <p className="m-0 text-[var(--ink-muted)]">
-                          <HighlightedSentence text={breakdown.beforeAfter.wrongLine} tone="err" />
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="space-y-2 border-t border-[var(--border)] pt-3 text-[15px] leading-[1.75]">
-                  <p className="m-0 text-[var(--ink)]">{q.quickNote}</p>
-                  {breakdown.indonesianTranslation && (
-                    <p className="m-0 text-[13.5px] text-[var(--ink-muted)]">
-                      Arti: {breakdown.indonesianTranslation}
-                    </p>
-                  )}
+                <div className="border-t border-[var(--border)] pt-3.5">
+                  <AnswerExplanationFlow
+                    question={q}
+                    breakdown={breakdown}
+                    showVerdictHeader
+                    isWordSaved={isWordSaved}
+                    onSaveWord={onSaveWord}
+                    onCopyNote={() => handleCopyPoints(q, breakdown.notebookPoints)}
+                    copiedNote={copiedId === q.id}
+                    onAskAiTranslate={() => handleAskAiTranslate(q)}
+                  />
                 </div>
 
-                {breakdown.notebookPoints.length > 0 && (
-                  <div className="mt-3.5 rounded-xl border border-[var(--brand-border)] bg-[var(--brand-soft)]/45 p-3">
-                    <div className="mb-1 inline-flex items-center gap-1.5 text-xs font-bold text-[var(--brand)]">
-                      <NotebookPen className="h-3.5 w-3.5" />
-                      <span>Poin untuk dicatat di buku</span>
-                    </div>
-                    <ul className="m-0 list-disc space-y-1 pl-4 text-[13.5px] leading-relaxed text-[var(--ink)]">
-                      {breakdown.notebookPoints.map((pt, i) => (
-                        <li key={i}>{pt}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                <div className="mt-3.5">
+                <div className="mt-4">
                   <GrammarFormulaBox
                     question={q}
                     passage={passage}
@@ -258,9 +238,13 @@ export default function MistakeNotebook({
                           contextSnippet: passage?.paragraphs?.join(" ").slice(0, 900) || track?.lines?.map((l) => `${l.speaker}: ${l.text}`).join(" | ").slice(0, 900) || ""
                         }}
                         quickPrompts={[
-                          `Jelaskan pelan-pelan kenapa jawabannya ${q.answer}`,
+                          `Bedah soal ini secara berurutan: jawaban benar (${q.answer}), arti & kosakata, kunci soalnya, dan catatan santai untuk buku`,
                           "Apa 2 poin paling penting yang harus saya catat di buku dari soal ini?"
                         ]}
+                        autoPrompt={aiAutoPrompts[q.id] || null}
+                        onConsumedAutoPrompt={() =>
+                          setAiAutoPrompts((p) => ({ ...p, [q.id]: null }))
+                        }
                         placeholder="Tanya apa saja soal ini..."
                       />
                     </div>

@@ -1,11 +1,13 @@
 /**
- * Question-Specific Breakdown & Notebook Takeaway Engine.
- * Builds concrete, ready-to-write explanations tied directly to THIS exact question:
- *  - Before -> After comparison using the actual question sentence (not random textbook examples)
- *  - Exact Reading paragraph / Listening cue proof
- *  - 1-3 crisp "Poin untuk dicatat di buku" bullets
- *  - Auto-detected vocabulary from globalDictMap + question.vocab
+ * Question-Specific Ordered Breakdown & Casual AI-Style Notebook Engine.
+ * Produces the exact 4-step study flow requested by learners:
+ *   1. Answer Verdict (Your Answer vs Correct Answer)
+ *   2. Meaning & Key Vocabulary (Arti kalimat + kosakata penting `word = arti`)
+ *   3. Key to Understanding This Question Type (concrete proof/comparison + pattern key)
+ *   4. Casual AI-Style Note for Writing ("Catatan untuk ditulis" in warm, relaxed Indonesian)
  */
+
+import { resolveGrammarFormula } from "./grammarFormula.js";
 
 function escapeRegExp(s) {
   return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -35,7 +37,6 @@ function extractWrittenCorrection(question) {
   const plainPrompt = stripWrittenMarkup(prompt);
   const trans = String(question?.translation || "").trim();
 
-  // Check whether `translation` is actually the corrected English sentence (as in CoEdIT / JFLEG)
   let rightWord = "";
   let isEnglishCorrection = false;
   if (trans && plainPrompt) {
@@ -73,16 +74,23 @@ function extractWrittenCorrection(question) {
     rightWord = extractRightWordFromNote(question?.quickNote);
   }
 
-  // Build exact wrong & right highlighted versions of THIS sentence
   const targetRe = new RegExp(`\\*\\*(${escapeRegExp(wrongWord)})\\*\\*\\s*\\(${escapeRegExp(ans)}\\)`);
   let wrongLine = "";
   let rightLine = "";
 
   if (wrongWord && targetRe.test(prompt)) {
-    const withWrongMarked = prompt.replace(targetRe, `<<<MARK_WRONG>>>`).replace(/\*\*([^*]+)\*\*\s*\([A-E]\)/g, "$1");
-    wrongLine = withWrongMarked.replace("<<<MARK_WRONG>>>", `**${wrongWord}**`).replace(/\s+/g, " ").trim();
+    const withWrongMarked = prompt
+      .replace(targetRe, `<<<MARK_WRONG>>>`)
+      .replace(/\*\*([^*]+)\*\*\s*\([A-E]\)/g, "$1");
+    wrongLine = withWrongMarked
+      .replace("<<<MARK_WRONG>>>", `**${wrongWord}**`)
+      .replace(/\s+/g, " ")
+      .trim();
     if (rightWord && rightWord.toLowerCase() !== wrongWord.toLowerCase()) {
-      rightLine = withWrongMarked.replace("<<<MARK_WRONG>>>", `**${rightWord}**`).replace(/\s+/g, " ").trim();
+      rightLine = withWrongMarked
+        .replace("<<<MARK_WRONG>>>", `**${rightWord}**`)
+        .replace(/\s+/g, " ")
+        .trim();
     } else if (isEnglishCorrection) {
       rightLine = trans;
     }
@@ -104,7 +112,7 @@ function extractStructureComparison(question, userAnswer) {
   const hasBlank = /_{2,}/.test(prompt);
 
   if (!hasBlank || !correctOpt) {
-    return { rightLine: "", wrongLine: "", rightWord: correctOpt, wrongWord: "" };
+    return { rightLine: "", wrongLine: "", rightWord: correctOpt, wrongWord: "", collocation: "" };
   }
 
   const rightLine = prompt.replace(/_{2,}/, `**${correctOpt}**`);
@@ -118,12 +126,19 @@ function extractStructureComparison(question, userAnswer) {
     if (fallbackKey) wrongOpt = String(question.options[fallbackKey]).trim();
   }
 
+  // Grab 1-word neighbors around the blank to show natural phrasing in casual notes
+  const parts = prompt.split(/_{2,}/);
+  const leftWord = ((parts[0] || "").trim().match(/([A-Za-z'-]+)$/) || [])[1] || "";
+  const rightWordNeighbor = ((parts[1] || "").trim().match(/^([A-Za-z'-]+)/) || [])[1] || "";
+  const collocation = [leftWord, correctOpt, rightWordNeighbor].filter(Boolean).join(" ").trim();
+
   const wrongLine = wrongOpt ? prompt.replace(/_{2,}/, `**${wrongOpt}**`) : "";
   return {
     rightLine,
     wrongLine,
     rightWord: correctOpt,
-    wrongWord: wrongOpt
+    wrongWord: wrongOpt,
+    collocation
   };
 }
 
@@ -144,10 +159,10 @@ function extractReadingEvidence(question, passage) {
   }
 
   if (passage?.paragraphs?.length > 0) {
-    // Fallback quick token overlap against passage paragraphs
-    const rawTokens = `${question?.prompt || ""} ${question?.options?.[question?.answer] || ""}`
-      .toLowerCase()
-      .match(/[a-z]{4,}/g) || [];
+    const rawTokens =
+      `${question?.prompt || ""} ${question?.options?.[question?.answer] || ""}`
+        .toLowerCase()
+        .match(/[a-z]{4,}/g) || [];
     const tokens = [...new Set(rawTokens)];
     let bestIdx = 0;
     let bestScore = -1;
@@ -173,36 +188,64 @@ function extractReadingEvidence(question, passage) {
   return null;
 }
 
-function detectUsefulVocab(question, globalDictMap) {
+function lookupDictWord(raw, globalDictMap) {
+  if (!globalDictMap || globalDictMap.size === 0) return null;
+  const low = String(raw || "").toLowerCase();
+  if (low.length < 4) return null;
+  return (
+    globalDictMap.get(low) ||
+    (low.endsWith("ies") ? globalDictMap.get(low.slice(0, -3) + "y") : null) ||
+    (low.endsWith("es") ? globalDictMap.get(low.slice(0, -2)) : null) ||
+    (low.endsWith("s") ? globalDictMap.get(low.slice(0, -1)) : null) ||
+    (low.endsWith("ed") ? globalDictMap.get(low.slice(0, -2)) || globalDictMap.get(low.slice(0, -1)) : null) ||
+    (low.endsWith("ing") ? globalDictMap.get(low.slice(0, -3)) || globalDictMap.get(low.slice(0, -3) + "e") : null)
+  );
+}
+
+function detectUsefulVocab(question, globalDictMap, { userAnswer = null, evidence = null, passage = null } = {}) {
   const seen = new Set();
   const list = [];
 
+  const pushVocab = (w, m) => {
+    const word = String(w || "").trim();
+    const meaning = String(m || "").trim();
+    if (!word || !meaning) return;
+    const key = word.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push({ word, meaning });
+  };
+
   for (const v of question?.vocab || []) {
-    const w = String(v.word || v.w || "").trim();
-    const m = String(v.meaning || v.m || "").trim();
-    if (!w || !m) continue;
-    const key = w.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      list.push({ word: w, meaning: m });
+    pushVocab(v.word || v.w, v.meaning || v.m);
+  }
+
+  if (list.length < 4 && passage?.glossary?.length) {
+    const scanLow = `${question?.prompt || ""} ${question?.options?.[question?.answer] || ""} ${evidence?.quote || ""}`.toLowerCase();
+    for (const v of passage.glossary) {
+      if (list.length >= 4) break;
+      const w = String(v.word || v.w || "").trim();
+      if (w && scanLow.includes(w.toLowerCase())) {
+        pushVocab(w, v.meaning || v.m);
+      }
     }
   }
 
   if (list.length < 4 && globalDictMap && globalDictMap.size > 0) {
-    const scanText = `${stripWrittenMarkup(question?.prompt || "")} ${question?.options?.[question?.answer] || ""}`;
-    const words = scanText.match(/[A-Za-z][A-Za-z'-]{3,}/g) || [];
-    for (const raw of words) {
+    const pickedText = userAnswer && question?.options?.[userAnswer] ? question.options[userAnswer] : "";
+    const scanSources = [
+      question?.options?.[question?.answer] || "",
+      stripWrittenMarkup(question?.prompt || ""),
+      pickedText,
+      evidence?.quote || ""
+    ];
+    for (const chunk of scanSources) {
       if (list.length >= 4) break;
-      const low = raw.toLowerCase();
-      if (seen.has(low)) continue;
-      const hit =
-        globalDictMap.get(low) ||
-        (low.endsWith("s") ? globalDictMap.get(low.slice(0, -1)) : null) ||
-        (low.endsWith("ed") ? globalDictMap.get(low.slice(0, -2)) : null) ||
-        (low.endsWith("ing") ? globalDictMap.get(low.slice(0, -3)) : null);
-      if (hit && !seen.has(hit.word.toLowerCase())) {
-        seen.add(hit.word.toLowerCase());
-        list.push({ word: hit.word, meaning: hit.meaning });
+      const words = String(chunk).match(/[A-Za-z][A-Za-z'-]{3,}/g) || [];
+      for (const raw of words) {
+        if (list.length >= 4) break;
+        const hit = lookupDictWord(raw, globalDictMap);
+        if (hit) pushVocab(hit.word, hit.meaning);
       }
     }
   }
@@ -215,7 +258,6 @@ function isPlainEnglishSentenceCopy(question) {
   if (!trans) return true;
   if (/^(Pilihan tepat:|Balasan yang tepat:|Jawaban sesuai audio:)/i.test(trans)) return true;
 
-  // Check if translation is just the English sentence with the blank filled (as in CLOTH/CoEdIT/JFLEG)
   const plainPrompt = stripWrittenMarkup(question?.prompt || "").replace(/_{2,}/g, "");
   const pWords = plainPrompt.toLowerCase().match(/[a-z]{3,}/g) || [];
   const tWords = trans.toLowerCase().match(/[a-z]{3,}/g) || [];
@@ -230,8 +272,151 @@ function isPlainEnglishSentenceCopy(question) {
   return false;
 }
 
+function buildCasualAiNote({
+  question,
+  formula,
+  writtenCorr = null,
+  structCmp = null,
+  evidence = null,
+  detectedVocab = []
+}) {
+  const section = question?.section;
+  const tag = String(question?.patternTag || "").toLowerCase();
+  const note = String(question?.quickNote || "").trim();
+  const ans = question?.answer || "";
+  const correctOpt = String(question?.options?.[ans] || "").trim();
+
+  // If this is a hand-crafted curated USEPT question (short id like S01, W04, R02, L01),
+  // its quickNote is already written in warm conversational tutor style!
+  const isHandcrafted = /^(S|W|L|R)\d{2,}$/.test(String(question?.id || ""));
+  if (isHandcrafted && note) {
+    return note;
+  }
+
+  if (section === "written") {
+    const wrongW = writtenCorr?.wrongWord || correctOpt;
+    const rightW = writtenCorr?.rightWord || "";
+    const pairHint =
+      rightW && rightW.toLowerCase() !== wrongW.toLowerCase()
+        ? `\`${rightW}\`, bukan \`${wrongW}\``
+        : `diperbaiki bagian \`${wrongW}\`-nya`;
+
+    if (tag.includes("tunggal & jamak") || tag.includes("one of the") || tag.includes("tak bisa dihitung")) {
+      const triggerMatch = note.match(/penanda jamak "([^"]+)"|penanda tunggal "([^"]+)"/i);
+      const trigger = triggerMatch ? (triggerMatch[1] || triggerMatch[2]) : "";
+      if (trigger) {
+        return `Simpelnya gini: kalau di depan kata benda ada penanda \`${trigger}\`, bentuk bendanya wajib ikut menyesuaikan — jadi di kalimat ini yang benar ${pairHint}.`;
+      }
+      return `Trik cepat soal tunggal-jamak: cek dulu kata penunjuk jumlah di depannya (\`other\`, \`many\`, \`several\`, \`one of the\` butuh \`-s\`, sedangkan \`each\`, \`every\`, \`much\` tanpa \`-s\`). Jadi di sini pakainya ${pairHint}.`;
+    }
+
+    if (tag.includes("kesesuaian kata kerja") || tag.includes("along with") || tag.includes("neither")) {
+      return `Kunci gampangnya: cari dulu subjek utamanya tunggal (1) atau jamak (lebih dari 1), terus abaikan kata selingan di tengah. Di kalimat ini kata kerja yang cocok sama subjeknya adalah ${pairHint}.`;
+    }
+
+    if (tag.includes("bentuk kata kerja") || tag.includes("me- vs di-") || tag.includes("wajib -ing")) {
+      return `Biasain langsung intip 1 kata tepat di sebelah kiri kata kerja — kata bantu (\`to\`, \`can\`, \`have/has\`, \`is/was\`, atau kata depan) itulah yang nentuin bentuknya. Di soal ini bentuk yang pas adalah ${pairHint}.`;
+    }
+
+    if (tag.includes("kata depan") || tag.includes("preposisi")) {
+      return `Kata depan (\`in / on / at / to / for / of\`) di bahasa Inggris itu sering sepaket dari sananya, jadi paling enak langsung dihafal bareng kata di sebelahnya. Untuk konteks ini pasangan alaminya pakai ${pairHint}.`;
+    }
+
+    if (tag.includes("kata ganti")) {
+      return `Kalau ketemu kata ganti (\`he / she / it / they / its / their\`), langsung tarik garis mundur ke benda yang digantikan biar kelihatan tunggal atau jamaknya. Di kalimat ini yang nyambung adalah ${pairHint}.`;
+    }
+
+    if (tag.includes("kata sandang") || tag.includes("a/an/the")) {
+      return `Buat soal \`a / an / the\`, ingat bedanya: \`a/an\` untuk benda umum yang baru disebut, sedangkan \`the\` untuk benda yang sudah jelas/spesifik. Di kalimat ini yang paling natural pakai ${pairHint}.`;
+    }
+
+    if (tag.includes("kata sifat") || tag.includes("keterangan") || tag.includes("kata benda vs")) {
+      return `Biar nggak ketukar: kata sifat (**Adjective**) tugasnya nempel ke benda, sedangkan kata keterangan (**Adverb** biasanya \`-ly\`) nempel ke kata kerja atau kata sifat. Di posisi ini butuhnya ${pairHint}.`;
+    }
+
+    if (rightW && rightW.toLowerCase() !== wrongW.toLowerCase()) {
+      return `Catat langsung perbaikannya biar nempel: di konteks kalimat ini pakai \`${rightW}\`, bukan \`${wrongW}\`. Coba baca ulang kalimat yang sudah dibetulkan supaya makin terbiasa sama polanya.`;
+    }
+    return `Kalau ketemu tipe *Cari Kata Salah*, cek pelan-pelan 4 bagian bergaris bawah dari pasangan kata di kiri-kanannya — bagian yang janggal di sini adalah \`${wrongW}\`.`;
+  }
+
+  if (section === "structure") {
+    const coll = structCmp?.collocation;
+
+    if (tag.includes("penghubung") && !tag.includes("who/which")) {
+      return `Kalau titik-titiknya nyambungin dua bagian kalimat, baca dulu maknanya: sebab-akibat, pertentangan, atau syarat? Di kalimat ini kata sambung \`${correctOpt}\` yang bikin alurnya nyambung.`;
+    }
+
+    if (tag.includes("who/which") || tag.includes("relative")) {
+      return `Cara cepatnya tinggal intip kata tepat di depan titik-titik: orang pakai \`who\`, benda/hal pakai \`which\`, tempat pakai \`where\`, waktu pakai \`when\`. Jadi di sini yang pas adalah \`${correctOpt}\`.`;
+    }
+
+    if (tag.includes("bentuk kata kerja") || tag.includes("aktif") || tag.includes("pasif") || tag.includes("kesesuaian")) {
+      return `Begitu opsinya beda-beda bentuk kata kerja, langsung cek 2 hal: kata bantu di kiri titik-titik dan apakah subjeknya melakukan (**aktif**) atau dikenai (**pasif**). Makanya di kalimat ini bentuk tepatnya \`${correctOpt}\`.`;
+    }
+
+    if (tag.includes("kata depan") || tag.includes("preposisi") || tag.includes("pasangan kata")) {
+      const phrase = coll ? `\`${coll}\`` : `\`${correctOpt}\``;
+      return `Kata depan (\`in / on / at / for / to\`) paling gampang diingat lewat frasanya langsung. Catat aja sepaket ${phrase} — nanti kalau ketemu soal mirip, langsung kebayang pasangannya.`;
+    }
+
+    if (tag.includes("keterangan") || tag.includes("penguat")) {
+      return `Kalau yang diterangkan itu kata kerja atau kata sifat, biasanya kita butuh kata keterangan (sering berakhiran \`-ly\`) atau kata penguat. Di konteks ini yang paling pas adalah \`${correctOpt}\`.`;
+    }
+
+    if (tag.includes("jumlah") || tag.includes("perbandingan")) {
+      return `Untuk soal jumlah & perbandingan, cek dulu apakah bendanya bisa dihitung (\`many / fewer\`) atau tidak (\`much / less\`), dan cek pasangan perbandingannya (\`more ... than\`, \`as ... as\`). Di sini jawabannya \`${correctOpt}\`.`;
+    }
+
+    const vocabTip =
+      detectedVocab.length > 0
+        ? ` Ingat juga artinya: \`${detectedVocab[0].word}\` = ${detectedVocab[0].meaning}.`
+        : "";
+    if (coll && coll.split(" ").length >= 2) {
+      return `Buat soal pilihan kata, jangan cuma nebak arti per kata — rasain juga pasangan kata di kiri-kanannya. Di kalimat ini rangkaian \`${coll}\` adalah yang paling alami dan cocok konteksnya.${vocabTip}`;
+    }
+    return `Kuncinya cocokkan makna keseluruhan kalimat sama pasangan kata di dekat titik-titik — di konteks ini yang paling klop adalah \`${correctOpt}\`.${vocabTip}`;
+  }
+
+  if (section === "reading") {
+    const paraHint = evidence?.paragraphNumber ? ` di **Paragraf ${evidence.paragraphNumber}**` : "";
+
+    if (tag.includes("gagasan") || tag.includes("ide utama") || tag.includes("main idea")) {
+      return `Trik cepat soal gagasan utama: baca kalimat pertama tiap paragraf lalu cari payung besarnya. Hindari pilihan yang cuma bahas 1 contoh kecil — di teks ini yang merangkum keseluruhan bacaan adalah opsi \`${ans}\`.`;
+    }
+
+    if (tag.includes("tidak sesuai") || tag.includes("except")) {
+      return `Hati-hati sama soal \`EXCEPT / NOT\`! Coret dulu opsi yang memang tertulis benar di teks — nah, 1 opsi yang bertentangan atau nggak disebut itulah jawabannya (di sini \`${ans}\`).`;
+    }
+
+    if (tag.includes("arti kata") || tag.includes("vocabulary")) {
+      return `Kalau ditanya arti kata yang asing, jangan panik — coba ganti kata itu dengan tiap opsi ke dalam kalimat aslinya${paraHint}, lalu lihat mana yang paling masuk akal. Di konteks ini artinya paling dekat dengan \`${correctOpt}\`.`;
+    }
+
+    if (tag.includes("rujukan") || tag.includes("pronoun")) {
+      return `Untuk soal rujukan kata ganti (\`it / they / this / those\`), mundur ke kata benda tepat di kalimat sebelumnya lalu cocokkan tunggal atau jamaknya. Di bacaan ini rujukannya mengarah ke \`${correctOpt}\`.`;
+    }
+
+    if (tag.includes("kesimpulan") || tag.includes("inference")) {
+      return `Soal kesimpulan biasanya nggak nulis jawabannya mentah-mentah di teks, tapi ngasih petunjuk${paraHint}. Pilih kesimpulan yang paling aman & langsung didukung kalimat bukti tadi, tanpa mengarang di luar teks.`;
+    }
+
+    return `Trik hemat waktu di Reading: ambil 1–2 kata kunci dari pertanyaan, lalu cari posisinya${paraHint}. Jawaban USEPT hampir selalu pakai bahasa lain yang artinya sama (parafrasa), jadi fokus ke maknanya bukan cuma kata yang persis sama.`;
+  }
+
+  if (section === "listening") {
+    if (tag.includes("percakapan")) {
+      return `Di soal percakapan Listening, fokusin telinga ke **ucapan terakhir pembicara** — biasanya jawaban, respon, atau maksud aslinya muncul di situ. Hati-hati juga sama opsi jebakan yang bunyi katanya mirip tapi maknanya beda.`;
+    }
+    return `Untuk rekaman penjelasan/pengumuman, pasang telinga di **definisi istilah** (\`is called...\`, \`refers to...\`) dan **info terbaru** (\`instead of...\`). Begitu dengar kata kuncinya, langsung cocokkan sama inti pilihan \`${ans}\`.`;
+  }
+
+  return formula?.rule || note || `Jawaban yang paling pas untuk soal ini adalah \`${ans}. ${correctOpt}\`.`;
+}
+
 /**
- * Main entry point used by EvaluationSheet, QuizWorkspace, MistakeNotebook, and GrammarFormulaBox.
+ * Main entry point used by AnswerExplanationFlow, EvaluationSheet, QuizWorkspace,
+ * MistakeNotebook, TutorChatView fallback, and GrammarFormulaBox.
  */
 export function buildQuestionBreakdown(
   question,
@@ -239,9 +424,12 @@ export function buildQuestionBreakdown(
 ) {
   if (!question) {
     return {
+      answerSummary: null,
       beforeAfter: null,
       evidence: null,
       wrongPickNote: "",
+      understandingKey: null,
+      casualAiNote: "",
       notebookPoints: [],
       detectedVocab: [],
       indonesianTranslation: ""
@@ -251,77 +439,57 @@ export function buildQuestionBreakdown(
   const section = question.section;
   const ans = question.answer;
   const correctOpt = String(question.options?.[ans] || "").trim();
-  const pickedOpt = userAnswer && question.options?.[userAnswer] ? String(question.options[userAnswer]).trim() : "";
+  const pickedOpt =
+    userAnswer && question.options?.[userAnswer] ? String(question.options[userAnswer]).trim() : "";
+  const isRight = Boolean(userAnswer && userAnswer === ans);
   const isWrong = Boolean(userAnswer && userAnswer !== ans);
 
+  const formula = resolveGrammarFormula(question);
   let beforeAfter = null;
   let evidence = null;
   let wrongPickNote = "";
-  const notebookPoints = [];
-  const detectedVocab = detectUsefulVocab(question, globalDictMap);
+  let writtenCorr = null;
+  let structCmp = null;
+
   const indonesianTranslation = isPlainEnglishSentenceCopy(question)
     ? ""
     : String(question.translation || "").trim();
 
   if (section === "written") {
-    const corr = extractWrittenCorrection(question);
-    if (corr.wrongLine && corr.rightLine) {
+    writtenCorr = extractWrittenCorrection(question);
+    if (writtenCorr.wrongLine && writtenCorr.rightLine) {
       beforeAfter = {
-        wrongLine: corr.wrongLine,
-        rightLine: corr.rightLine,
-        wrongWord: corr.wrongWord,
-        rightWord: corr.rightWord
+        wrongLine: writtenCorr.wrongLine,
+        rightLine: writtenCorr.rightLine,
+        wrongWord: writtenCorr.wrongWord,
+        rightWord: writtenCorr.rightWord
       };
     }
 
     if (isWrong && pickedOpt) {
-      wrongPickNote = corr.rightWord
-        ? `Pilihanmu ${userAnswer} ("${pickedOpt}") sudah benar di kalimat ini — bagian yang salah ada di ${ans} ("${corr.wrongWord}" seharusnya "${corr.rightWord}").`
-        : `Pilihanmu ${userAnswer} ("${pickedOpt}") sudah tepat di kalimat ini — bagian yang keliru ada di ${ans} ("${corr.wrongWord}").`;
-    }
-
-    if (corr.wrongWord && corr.rightWord && corr.wrongWord.toLowerCase() !== corr.rightWord.toLowerCase()) {
-      notebookPoints.push(
-        `Perbaikan: "${corr.wrongWord}" → "${corr.rightWord}" (${question.patternTag || "Tata bahasa"}).`
-      );
-    }
-    if (question.quickNote) {
-      notebookPoints.push(question.quickNote);
+      wrongPickNote = writtenCorr.rightWord
+        ? `Bagian ${userAnswer} ("${pickedOpt}") sebenarnya sudah benar di kalimat ini — yang keliru ada di ${ans} ("${writtenCorr.wrongWord}", seharusnya "${writtenCorr.rightWord}").`
+        : `Bagian ${userAnswer} ("${pickedOpt}") sebenarnya sudah tepat di kalimat ini — yang keliru ada di ${ans} ("${writtenCorr.wrongWord}").`;
     }
   } else if (section === "structure") {
-    const cmp = extractStructureComparison(question, userAnswer);
-    if (cmp.rightLine) {
+    structCmp = extractStructureComparison(question, userAnswer);
+    if (structCmp.rightLine) {
       beforeAfter = {
-        rightLine: cmp.rightLine,
-        wrongLine: cmp.wrongLine,
-        rightWord: cmp.rightWord,
-        wrongWord: cmp.wrongWord,
+        rightLine: structCmp.rightLine,
+        wrongLine: structCmp.wrongLine,
+        rightWord: structCmp.rightWord,
+        wrongWord: structCmp.wrongWord,
         wrongIsUserPick: isWrong
       };
     }
 
     if (isWrong && pickedOpt) {
-      wrongPickNote = `Kamu memilih ${userAnswer} ("${pickedOpt}"), sedangkan yang tepat untuk melengkapi kalimat ini adalah ${ans} ("${correctOpt}").`;
-    }
-
-    if (question.quickNote) {
-      notebookPoints.push(question.quickNote);
-    }
-    if (indonesianTranslation) {
-      notebookPoints.push(`Arti kalimat: ${indonesianTranslation}`);
+      wrongPickNote = `Pilihanmu ${userAnswer} ("${pickedOpt}") belum pas dengan pola/konteks kalimat ini — yang tepat adalah ${ans} ("${correctOpt}").`;
     }
   } else if (section === "reading") {
     evidence = extractReadingEvidence(question, passage);
     if (isWrong && pickedOpt) {
-      wrongPickNote = `Pilihanmu ${userAnswer} ("${pickedOpt}") belum sesuai isi bacaan — yang didukung teks adalah ${ans} ("${correctOpt}").`;
-    }
-
-    if (evidence?.paragraphNumber) {
-      notebookPoints.push(
-        `Cek Paragraf ${evidence.paragraphNumber}: jawaban benar ${ans} ("${correctOpt}").`
-      );
-    } else {
-      notebookPoints.push(`Jawaban benar: ${ans} ("${correctOpt}").`);
+      wrongPickNote = `Pilihanmu ${userAnswer} ("${pickedOpt}") belum cocok dengan isi bacaan — yang didukung langsung oleh teks adalah ${ans} ("${correctOpt}").`;
     }
   } else if (section === "listening") {
     if (track?.lines?.length > 0) {
@@ -332,33 +500,58 @@ export function buildQuestionBreakdown(
       };
     }
     if (isWrong && pickedOpt) {
-      wrongPickNote = `Pilihanmu ${userAnswer} belum sesuai maksud rekaman — yang tepat adalah ${ans} ("${correctOpt}").`;
+      wrongPickNote = `Pilihanmu ${userAnswer} ("${pickedOpt}") belum nyambung dengan maksud rekaman — yang tepat adalah ${ans} ("${correctOpt}").`;
     }
-    notebookPoints.push(`Jawaban benar: ${ans} ("${correctOpt}").`);
   }
 
-  // Always add vocabulary takeaway if helpful words exist (ideal for notebook writing!)
+  const detectedVocab = detectUsefulVocab(question, globalDictMap, {
+    userAnswer,
+    evidence,
+    passage
+  });
+
+  const casualAiNote = buildCasualAiNote({
+    question,
+    formula,
+    writtenCorr,
+    structCmp,
+    evidence,
+    detectedVocab
+  });
+
+  // Backward-compatible clean notebook points array (for clipboard copy & personal notes)
+  const notebookPoints = [];
+  if (casualAiNote) {
+    notebookPoints.push(casualAiNote.replace(/`/g, "").replace(/\*\*/g, ""));
+  }
   if (detectedVocab.length > 0) {
     const vocabStr = detectedVocab
       .slice(0, 3)
       .map((v) => `${v.word} = ${v.meaning}`)
       .join(" · ");
-    notebookPoints.push(`Kosakata penting: ${vocabStr}`);
-  }
-
-  // Deduplicate similar lines cleanly
-  const uniquePoints = [];
-  for (const pt of notebookPoints) {
-    const clean = String(pt || "").trim();
-    if (!clean) continue;
-    if (!uniquePoints.some((u) => u === clean)) uniquePoints.push(clean);
+    notebookPoints.push(`Kosakata: ${vocabStr}`);
   }
 
   return {
+    answerSummary: {
+      isRight,
+      isWrong,
+      userLetter: userAnswer,
+      userText: pickedOpt,
+      correctLetter: ans,
+      correctText: correctOpt
+    },
     beforeAfter,
     evidence,
     wrongPickNote,
-    notebookPoints: uniquePoints.slice(0, 3),
+    understandingKey: {
+      typeLabel: formula?.title || question.patternTag || "Pola Soal",
+      shortLabel: formula?.shortLabel || question.patternTag || "Pola",
+      formulaRule: formula?.rule || "",
+      whyText: String(question.quickNote || "").trim()
+    },
+    casualAiNote,
+    notebookPoints,
     detectedVocab,
     indonesianTranslation
   };

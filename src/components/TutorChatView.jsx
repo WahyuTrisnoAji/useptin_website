@@ -5,9 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Copy,
   Loader2,
-  NotebookPen,
   RotateCcw,
   Send,
   Sparkles,
@@ -24,6 +22,7 @@ import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 import { stopSpeaking } from "../lib/speech.js";
 import RichText from "./RichText.jsx";
 import AudioBar from "./AudioBar.jsx";
+import TutorMarkdown from "./TutorMarkdown.jsx";
 
 const TOPIC_LABELS = {
   mixed: "Campuran",
@@ -177,125 +176,41 @@ function buildFallbackEvaluationMarkdown(questions, answers, passages, tracks, g
     const p = q.passageId ? passages?.[q.passageId] : null;
     const t = q.trackId ? tracks?.[q.trackId] : null;
     const bd = buildQuestionBreakdown(q, { userAnswer: uAns, passage: p, track: t, globalDictMap });
+    const correctText = q.options?.[q.answer] || "";
+
+    if (idx > 0) lines.push("---");
 
     if (ok) {
-      lines.push(`- **No. ${idx + 1}** · Benar (**${q.answer}**) — ${q.quickNote}`);
+      lines.push(`**No. ${idx + 1}** — Jawabanmu: \`${q.answer}. ${correctText}\` ✅`);
     } else {
-      lines.push(`**No. ${idx + 1}** · Jawabanmu ${uAns || "kosong"}, seharusnya **${q.answer}** (${q.options[q.answer]})`);
-      if (bd.wrongPickNote) lines.push(bd.wrongPickNote);
-      lines.push(q.quickNote);
-      if (bd.notebookPoints[0]) lines.push(`Catat di buku: ${bd.notebookPoints[0]}`);
-      lines.push("");
+      lines.push(
+        `**No. ${idx + 1}** — Jawabanmu: \`${uAns || "-"}\` | Benar: \`${q.answer}. ${correctText}\` ❌`
+      );
     }
+
+    if (bd.indonesianTranslation) {
+      lines.push(`- **Arti kalimat:** *"${bd.indonesianTranslation}"*`);
+    }
+
+    if (bd.detectedVocab.length > 0) {
+      lines.push(`- **Kosakata penting:**`);
+      bd.detectedVocab.slice(0, 4).forEach((v) => {
+        lines.push(`  - \`${v.word}\` = ${v.meaning}`);
+      });
+    }
+
+    const reasonParts = [bd.wrongPickNote, bd.understandingKey?.whyText].filter(Boolean);
+    if (reasonParts.length > 0) {
+      lines.push(`- **Kunci memahami tipe soal ini:** ${reasonParts.join(" ")}`);
+    }
+
+    if (bd.casualAiNote) {
+      lines.push(`- **Catatan untuk ditulis:**`);
+      lines.push(`> ${bd.casualAiNote}`);
+    }
+    lines.push("");
   });
   return lines.join("\n");
-}
-
-function renderInlineBold(str) {
-  return String(str || "")
-    .split(/(\*\*.*?\*\*|\*[^*\n]+?\*|`[^`\n]+`)/g)
-    .map((part, i) => {
-      if (part.startsWith("**") && part.endsWith("**")) {
-        return (
-          <strong key={i} className="font-semibold text-[var(--ink)]">
-            {part.slice(2, -2)}
-          </strong>
-        );
-      }
-      if (part.startsWith("`") && part.endsWith("`")) {
-        return (
-          <code
-            key={i}
-            className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--ink)]"
-          >
-            {part.slice(1, -1)}
-          </code>
-        );
-      }
-      if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-        return (
-          <em key={i} className="italic text-[var(--ink-muted)]">
-            {part.slice(1, -1)}
-          </em>
-        );
-      }
-      return <React.Fragment key={i}>{part}</React.Fragment>;
-    });
-}
-
-function ChatMarkdown({ text }) {
-  const [copiedLine, setCopiedLine] = useState(null);
-  const lines = String(text || "").split(/\r?\n/);
-
-  function copyNotebookLine(rawLine, key) {
-    const clean = rawLine
-      .replace(/^[-•*]\s+/, "")
-      .replace(/\*\*/g, "")
-      .replace(/^Catat di buku:\s*/i, "")
-      .trim();
-    navigator.clipboard?.writeText(clean).catch(() => {});
-    setCopiedLine(key);
-    setTimeout(() => setCopiedLine((c) => (c === key ? null : c)), 1400);
-  }
-
-  return (
-    <div className="space-y-2 text-[14.5px] leading-[1.75] text-[var(--ink)]">
-      {lines.map((raw, idx) => {
-        const line = raw.trim();
-        if (!line) return <div key={idx} className="h-1" />;
-        if (/^---+$/.test(line)) {
-          return <hr key={idx} className="my-2 border-[var(--border)]" />;
-        }
-
-        // Highlight "Catat di buku:" callout lines so user can spot & copy immediately!
-        if (/^(?:[-•*]\s+)?(?:\*\*)?Catat di buku(?:\*\*)?\s*:/i.test(line)) {
-          const cleanDisplay = line.replace(/^[-•*]\s+/, "");
-          return (
-            <div
-              key={idx}
-              className="flex items-start justify-between gap-2 rounded-xl border border-[var(--brand-border)] bg-[var(--brand-soft)]/50 px-3 py-2 text-[13.5px] leading-relaxed"
-            >
-              <div className="flex items-start gap-2">
-                <NotebookPen className="mt-1 h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
-                <span>{renderInlineBold(cleanDisplay)}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => copyNotebookLine(line, idx)}
-                title="Salin poin catatan ini"
-                className="shrink-0 rounded-md p-1 text-[var(--brand)] hover:bg-[var(--bg-card)] cursor-pointer"
-              >
-                {copiedLine === idx ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-            </div>
-          );
-        }
-
-        if (/^#{1,3}\s+/.test(line)) {
-          return (
-            <h4 key={idx} className="font-display pt-1 mb-0 text-[15px] font-bold text-[var(--ink)]">
-              {renderInlineBold(line.replace(/^#{1,3}\s+/, ""))}
-            </h4>
-          );
-        }
-
-        if (/^[-•*]\s+/.test(line)) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--brand)]" />
-              <span>{renderInlineBold(line.replace(/^[-•*]\s+/, ""))}</span>
-            </div>
-          );
-        }
-
-        return (
-          <p key={idx} className="m-0">
-            {renderInlineBold(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
 }
 
 function RoundMessageCard({
@@ -928,7 +843,7 @@ export default function TutorChatView({
           return (
             <div key={msg.id} className="flex justify-start">
               <div className="w-full max-w-[96%] rounded-2xl rounded-bl-sm border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3.5 sm:px-5 sm:py-4 shadow-2xs">
-                <ChatMarkdown text={msg.text} />
+                <TutorMarkdown text={msg.text} />
 
                 {/* 1-click starter chips on welcome message */}
                 {msg.id === "welcome" && (
