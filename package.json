@@ -1,7 +1,7 @@
 {
   "name": "usept-prep-web",
   "private": true,
-  "version": "3.3.0",
+  "version": "3.4.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,green \"npm run dev:api\" \"npm run dev:web\"",
@@ -10,7 +10,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "corpus:build": "python data-pipeline/build_corpus.py",
-    "corpus:verify": "python data-pipeline/verify_corpus.py"
+    "corpus:verify": "python data-pipeline/verify_corpus.py",
+    "corpus:enrich": "python data-pipeline/enrich_explanations_ai.py"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

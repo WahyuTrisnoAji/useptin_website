@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS questions (
   answer TEXT NOT NULL CHECK (answer IN ('A', 'B', 'C', 'D', 'E')),
   translation TEXT NOT NULL DEFAULT '',
   quick_note TEXT NOT NULL DEFAULT '',
-  vocab_json TEXT NOT NULL DEFAULT '[]'
+  vocab_json TEXT NOT NULL DEFAULT '[]',
+  ai_explain_json TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS dictionary (

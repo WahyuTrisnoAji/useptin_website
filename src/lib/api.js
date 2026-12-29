@@ -230,3 +230,34 @@ export async function requestAiRoundEvaluation({ token, clientId, items = [], la
   }
   return data;
 }
+
+const clientExplainCache = new Map();
+
+export async function requestQuestionExplanation({ token, clientId, questionId } = {}) {
+  const id = String(questionId || "").trim();
+  if (!id) throw new Error("ID soal tidak valid.");
+  if (clientExplainCache.has(id)) {
+    return { ok: true, questionId: id, aiExplain: clientExplainCache.get(id), cached: true };
+  }
+
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch("/api/ai/explain-question", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ clientId, questionId: id })
+  });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  if (!res.ok || !data?.aiExplain) {
+    const err = new Error(data.error || `Gagal membedah soal (HTTP ${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  clientExplainCache.set(id, data.aiExplain);
+  return data;
+}

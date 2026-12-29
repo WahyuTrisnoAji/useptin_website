@@ -40,6 +40,19 @@ by_diff = dict(conn.execute("SELECT difficulty, COUNT(*) FROM questions GROUP BY
 passages_n = conn.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
 tracks_n = conn.execute("SELECT COUNT(*) FROM audio_tracks").fetchone()[0]
 dict_n = conn.execute("SELECT COUNT(*) FROM dictionary").fetchone()[0]
+cols = {r[1] for r in conn.execute("PRAGMA table_info(questions)").fetchall()}
+enriched_n = 0
+bad_ai_json = 0
+if "ai_explain_json" in cols:
+    for (raw_ai,) in conn.execute("SELECT ai_explain_json FROM questions WHERE ai_explain_json != ''"):
+        try:
+            obj = json.loads(raw_ai)
+            if isinstance(obj, dict) and obj.get("casualNote"):
+                enriched_n += 1
+            else:
+                bad_ai_json += 1
+        except Exception:
+            bad_ai_json += 1
 
 print(f"TOTAL QUESTIONS : {total}")
 print(f"BY SECTION      : {by_sec}")
@@ -47,6 +60,7 @@ print(f"BY DIFFICULTY   : {by_diff}")
 print(f"OPTION COUNTS   : {opt_count_dist}")
 print(f"ANSWER BALANCE  : {bal}")
 print(f"PASSAGES        : {passages_n} | AUDIO TRACKS: {tracks_n} | DICTIONARY: {dict_n}")
+print(f"DEEP AI EXPLAINS: {enriched_n}/{total} (bad JSON: {bad_ai_json})")
 print(f"DB SIZE         : {DB.stat().st_size / (1024 * 1024):.2f} MB")
 
 assert total >= 2000, f"Expected >= 2000 questions, got {total}"
@@ -54,6 +68,7 @@ assert broken == 0, f"Found {broken} broken questions"
 assert bad_ref == 0, f"Found {bad_ref} dangling passage references"
 assert bad_trk == 0, f"Found {bad_trk} dangling audio track references"
 assert len(invalid_opts) == 0, f"Found {len(invalid_opts)} invalid option rows: {invalid_opts[:5]}"
+assert bad_ai_json == 0, f"Found {bad_ai_json} invalid ai_explain_json rows"
 
 print("\n=== QUALITY SPOT-CHECK (1 random hard sample per section) ===")
 for sec in ["structure", "written", "listening", "reading"]:

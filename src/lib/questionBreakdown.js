@@ -424,6 +424,7 @@ export function buildQuestionBreakdown(
 ) {
   if (!question) {
     return {
+      isDeepAi: false,
       answerSummary: null,
       beforeAfter: null,
       evidence: null,
@@ -435,6 +436,10 @@ export function buildQuestionBreakdown(
       indonesianTranslation: ""
     };
   }
+
+  const aiExplain =
+    question.aiExplain && typeof question.aiExplain === "object" ? question.aiExplain : null;
+  const isDeepAi = Boolean(aiExplain && (aiExplain.casualNote || aiExplain.keyInsight));
 
   const section = question.section;
   const ans = question.answer;
@@ -451,9 +456,9 @@ export function buildQuestionBreakdown(
   let writtenCorr = null;
   let structCmp = null;
 
-  const indonesianTranslation = isPlainEnglishSentenceCopy(question)
-    ? ""
-    : String(question.translation || "").trim();
+  const indonesianTranslation =
+    (aiExplain?.translation && String(aiExplain.translation).trim()) ||
+    (isPlainEnglishSentenceCopy(question) ? "" : String(question.translation || "").trim());
 
   if (section === "written") {
     writtenCorr = extractWrittenCorrection(question);
@@ -504,20 +509,47 @@ export function buildQuestionBreakdown(
     }
   }
 
-  const detectedVocab = detectUsefulVocab(question, globalDictMap, {
-    userAnswer,
-    evidence,
-    passage
-  });
+  const detectedVocab = (() => {
+    if (Array.isArray(aiExplain?.vocab) && aiExplain.vocab.length > 0) {
+      const seen = new Set();
+      const merged = [];
+      for (const v of aiExplain.vocab) {
+        const w = String(v?.word || "").trim();
+        const m = String(v?.meaning || "").trim();
+        if (!w || !m) continue;
+        const k = w.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        merged.push({ word: w, meaning: m });
+      }
+      return merged.slice(0, 5);
+    }
+    return detectUsefulVocab(question, globalDictMap, {
+      userAnswer,
+      evidence,
+      passage
+    });
+  })();
 
-  const casualAiNote = buildCasualAiNote({
-    question,
-    formula,
-    writtenCorr,
-    structCmp,
-    evidence,
-    detectedVocab
-  });
+  // If bespoke AI explanation includes exact reason why the user's clicked option is a trap, use it!
+  if (isWrong && userAnswer && aiExplain?.optionTraps?.[userAnswer]) {
+    wrongPickNote = `Kenapa pilihan ${userAnswer} keliru: ${aiExplain.optionTraps[userAnswer]}`;
+  }
+
+  const casualAiNote =
+    (aiExplain?.casualNote && String(aiExplain.casualNote).trim()) ||
+    buildCasualAiNote({
+      question,
+      formula,
+      writtenCorr,
+      structCmp,
+      evidence,
+      detectedVocab
+    });
+
+  const whyText =
+    (aiExplain?.keyInsight && String(aiExplain.keyInsight).trim()) ||
+    String(question.quickNote || "").trim();
 
   // Backward-compatible clean notebook points array (for clipboard copy & personal notes)
   const notebookPoints = [];
@@ -533,6 +565,7 @@ export function buildQuestionBreakdown(
   }
 
   return {
+    isDeepAi,
     answerSummary: {
       isRight,
       isWrong,
@@ -548,7 +581,7 @@ export function buildQuestionBreakdown(
       typeLabel: formula?.title || question.patternTag || "Pola Soal",
       shortLabel: formula?.shortLabel || question.patternTag || "Pola",
       formulaRule: formula?.rule || "",
-      whyText: String(question.quickNote || "").trim()
+      whyText
     },
     casualAiNote,
     notebookPoints,

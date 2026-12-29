@@ -1,5 +1,10 @@
 import { loadEnvFile } from "./env.js";
-import { getStoredAiUsage, incrementStoredAiUsage } from "./userStore.js";
+import {
+  getStoredAiUsage,
+  incrementStoredAiUsage,
+  getCachedExplanation,
+  saveCachedExplanation
+} from "./userStore.js";
 
 loadEnvFile();
 
@@ -12,6 +17,14 @@ const FALLBACK_MODELS = [
   "gemini-3.5-flash",
   "gemini-3.5-flash-lite",
   "gemini-flash-latest"
+].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+
+const FAST_EXPLAIN_MODELS = [
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
+  DEFAULT_MODEL
 ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
 
 const DAILY_LIMIT = Math.max(5, Math.min(200, Number(process.env.AI_DAILY_LIMIT) || 40));
@@ -186,10 +199,24 @@ function buildRoundEvalSystemInstruction() {
   ].join("\n");
 }
 
-async function callGeminiModel(apiKey, modelName, systemText, contents, { maxOutputTokens = 1600, timeoutMs = 18000 } = {}) {
+async function callGeminiModel(
+  apiKey,
+  modelName,
+  systemText,
+  contents,
+  { maxOutputTokens = 1600, timeoutMs = 18000, responseMimeType = null } = {}
+) {
   const encodedModel = encodeURIComponent(modelName);
   const encodedKey = encodeURIComponent(apiKey);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:generateContent?key=${encodedKey}`;
+
+  const generationConfig = {
+    temperature: responseMimeType ? 0.35 : 0.4,
+    maxOutputTokens
+  };
+  if (responseMimeType) {
+    generationConfig.responseMimeType = responseMimeType;
+  }
 
   try {
     const res = await fetch(url, {
@@ -199,10 +226,7 @@ async function callGeminiModel(apiKey, modelName, systemText, contents, { maxOut
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemText }] },
         contents,
-        generationConfig: {
-          temperature: 0.4,
-          maxOutputTokens
-        }
+        generationConfig
       })
     });
 
@@ -218,9 +242,17 @@ async function callGeminiModel(apiKey, modelName, systemText, contents, { maxOut
   }
 }
 
-async function runWithModelFallback({ apiKey, systemText, contents, maxOutputTokens, timeoutMs }) {
+async function runWithModelFallback({
+  apiKey,
+  systemText,
+  contents,
+  maxOutputTokens,
+  timeoutMs,
+  responseMimeType = null,
+  modelList = null
+}) {
   const preferred = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-  const candidates = [preferred, ...FALLBACK_MODELS].filter(
+  const candidates = (modelList || [preferred, ...FALLBACK_MODELS]).filter(
     (v, i, arr) => Boolean(v) && arr.indexOf(v) === i
   );
 
@@ -230,7 +262,8 @@ async function runWithModelFallback({ apiKey, systemText, contents, maxOutputTok
   for (const modelName of candidates) {
     const resp = await callGeminiModel(apiKey, modelName, systemText, contents, {
       maxOutputTokens,
-      timeoutMs
+      timeoutMs,
+      responseMimeType
     });
 
     if (resp.ok) {
@@ -400,4 +433,253 @@ export async function evaluateRoundWithAi({ actorKey, items = [], label = "Latih
       quota: afterQuota
     }
   };
+}
+
+// ================= Per-Question Deep Bespoke Explanation (Generate Once -> Cache Forever) =================
+const inflightExplainMap = new Map();
+const explainHourHits = new Map();
+const MAX_NEW_EXPLAINS_PER_HOUR = 45;
+
+function allowNewExplainHit(actorKey) {
+  const hourBucket = `${new Date().toISOString().slice(0, 13)}::${actorKey || "anon"}`;
+  const prefix = new Date().toISOString().slice(0, 13) + "::";
+  for (const k of explainHourHits.keys()) {
+    if (!k.startsWith(prefix)) explainHourHits.delete(k);
+  }
+  const cur = explainHourHits.get(hourBucket) || 0;
+  if (cur >= MAX_NEW_EXPLAINS_PER_HOUR) return false;
+  explainHourHits.set(hourBucket, cur + 1);
+  return true;
+}
+
+function parseJsonLoose(raw) {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const first = cleaned.indexOf("{");
+    const last = cleaned.lastIndexOf("}");
+    if (first >= 0 && last > first) {
+      return JSON.parse(cleaned.slice(first, last + 1));
+    }
+    throw new Error("Invalid JSON from model");
+  }
+}
+
+export function normalizeAiExplainPayload(rawObj, question) {
+  if (!rawObj || typeof rawObj !== "object") return null;
+  const translation = String(rawObj.translation || "").trim().slice(0, 600);
+  const keyInsight = String(rawObj.keyInsight || rawObj.key_insight || "").trim().slice(0, 900);
+  const casualNote = String(rawObj.casualNote || rawObj.casual_note || "").trim().slice(0, 700);
+  if (!keyInsight && !casualNote) return null;
+
+  const vocab = [];
+  const seen = new Set();
+  if (Array.isArray(rawObj.vocab)) {
+    for (const v of rawObj.vocab) {
+      const word = String(v?.word || v?.w || "").trim().slice(0, 60);
+      const meaning = String(v?.meaning || v?.m || "").trim().slice(0, 120);
+      if (!word || !meaning) continue;
+      const k = word.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      vocab.push({ word, meaning });
+      if (vocab.length >= 5) break;
+    }
+  }
+
+  const optionTraps = {};
+  const rawTraps = rawObj.optionTraps || rawObj.option_traps || {};
+  if (rawTraps && typeof rawTraps === "object") {
+    const ans = String(question?.answer || "").toUpperCase();
+    for (const letter of ["A", "B", "C", "D", "E"]) {
+      if (letter === ans) continue;
+      if (question?.options?.[letter] === undefined) continue;
+      const reason = String(rawTraps[letter] || rawTraps[letter.toLowerCase()] || "").trim();
+      if (reason) optionTraps[letter] = reason.slice(0, 260);
+    }
+  }
+
+  return {
+    translation,
+    vocab,
+    keyInsight,
+    optionTraps,
+    casualNote: casualNote || keyInsight
+  };
+}
+
+function buildDeepQuestionSystemPrompt() {
+  return [
+    "Kamu adalah Tutor Bahasa Inggris & USEPT (setara TOEFL ITP) yang benar-benar membaca dan mengerjakan soal seperti siswa terlebih dahulu, lalu membedah KHUSUS soal itu secara mendalam, natural, dan TIDAK PERNAH memakai kalimat template generik.",
+    "Output WAJIB berupa 1 objek JSON valid (tanpa markdown fence, tanpa komentar) dengan struktur persis berikut:",
+    "{",
+    '  "translation": "Terjemahan bahasa Indonesia yang natural dan utuh dari kalimat soal (jika Structure/Written: kalimat setelah benar; jika Reading/Listening: pertanyaan + inti kalimat buktinya).",',
+    '  "vocab": [ { "word": "kata/frasa Inggris penting di soal ini", "meaning": "arti bahasa Indonesia ringkas" } ],',
+    '  "keyInsight": "Penjelasan spesifik 1-2 kalimat tentang apa kata pemicu / bukti nyata / makna pada soal INI yang membuat jawaban benar menang. Bila menyebut istilah grammar (Verb, Subject, Noun, Adjective, V1/V3), sertakan arti sederhananya dalam kurung.",',
+    '  "optionTraps": { "A": "Alasan spesifik 1 kalimat kenapa opsi ini keliru/jebakan pada kalimat/teks INI", "...": "..." },',
+    '  "casualNote": "1-2 kalimat gaya ngobrol santai ala tutor AI (seperti ngajarin teman) yang super gampang diingat & siap ditulis tangan di buku. Pakai tanda backtick (`kata`) pada kata kunci bahasa Inggris dan **tebal** pada inti aturan. Contoh gaya: Kalau ada kata saran/perintah (`recommend, suggest`) lalu `that` + **orang**, kata kerja setelahnya **selalu bentuk dasar polos** (`take`, bukan `takes` dan bukan `to take`)."',
+    "}",
+    "Aturan ketat:",
+    "- `vocab` wajib berisi 3 sampai 4 kata/frasa Inggris yang BENAR-BENAR muncul di soal/teks/opsi ini dan paling membantu pemula memahami artinya.",
+    "- `optionTraps` HANYA berisi huruf opsi yang SALAH (jangan masukkan huruf kunci jawaban benar).",
+    "- DILARANG menulis frasa generik/template seperti 'bacaan sebelah kiri', 'ambil kata kunci lalu cocokkan', atau penjelasan umum yang bisa ditempel ke soal lain — semua isi harus merujuk langsung kata/konteks unik di soal INI."
+  ].join("\n");
+}
+
+function buildDeepQuestionUserPrompt(question, passage, track) {
+  const opts = question?.options || {};
+  const optLines = ["A", "B", "C", "D", "E"]
+    .filter((k) => opts[k] !== undefined)
+    .map((k) => `  ${k}. ${opts[k]}`)
+    .join("\n");
+
+  const blocks = [
+    `Bagian: ${question.section} (${question.patternTag || "-"})`,
+    `Soal: ${question.prompt}`,
+    `Pilihan:\n${optLines}`,
+    `Kunci Jawaban Benar: ${question.answer} (${opts[question.answer] || ""})`
+  ];
+
+  if (question.quickNote) {
+    blocks.push(`Petunjuk awal (boleh diperdalam, jangan disalin kaku): ${question.quickNote}`);
+  }
+  if (passage?.paragraphs?.length) {
+    const body = passage.paragraphs
+      .map((p, idx) => `[Paragraf ${idx + 1}] ${p}`)
+      .join("\n")
+      .slice(0, 2600);
+    blocks.push(`Teks Bacaan (${passage.title || ""}):\n${body}`);
+  } else if (track?.lines?.length) {
+    const body = track.lines
+      .map((l) => `${l.speaker}: ${l.text}`)
+      .join("\n")
+      .slice(0, 1800);
+    blocks.push(`Transkrip Audio (${track.title || ""}):\n${body}`);
+  }
+
+  return blocks.join("\n\n");
+}
+
+export async function generateQuestionExplanation({
+  question,
+  passage = null,
+  track = null,
+  actorKey = "anon"
+}) {
+  if (!question?.id) {
+    return { status: 400, error: "ID soal tidak valid." };
+  }
+
+  // 1. Instant hit from pre-enriched corpus DB
+  if (question.aiExplain && typeof question.aiExplain === "object") {
+    return {
+      status: 200,
+      data: {
+        ok: true,
+        questionId: question.id,
+        aiExplain: question.aiExplain,
+        cached: true,
+        source: "corpus"
+      }
+    };
+  }
+
+  // 2. Instant hit from permanent Turso / SQLite shared cache
+  try {
+    const cached = await getCachedExplanation(question.id);
+    if (cached) {
+      return {
+        status: 200,
+        data: {
+          ok: true,
+          questionId: question.id,
+          aiExplain: cached,
+          cached: true,
+          source: "cache"
+        }
+      };
+    }
+  } catch {
+    // Continue to live generation if cache read temporarily fails
+  }
+
+  loadEnvFile(true);
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    return {
+      status: 503,
+      error: "Tutor AI belum dikonfigurasi di server."
+    };
+  }
+
+  // 3. Coalesce concurrent requests for the same questionId
+  if (inflightExplainMap.has(question.id)) {
+    return inflightExplainMap.get(question.id);
+  }
+
+  if (!allowNewExplainHit(actorKey)) {
+    return {
+      status: 429,
+      error: "Batas bedah soal baru per jam tercapai sementara. Coba lagi sebentar ya."
+    };
+  }
+
+  const promise = (async () => {
+    const out = await runWithModelFallback({
+      apiKey,
+      systemText: buildDeepQuestionSystemPrompt(),
+      contents: [{ role: "user", parts: [{ text: buildDeepQuestionUserPrompt(question, passage, track) }] }],
+      maxOutputTokens: 1400,
+      timeoutMs: 24000,
+      responseMimeType: "application/json",
+      modelList: FAST_EXPLAIN_MODELS
+    });
+
+    if (!out.ok) {
+      return { status: out.status, error: out.error };
+    }
+
+    let normalized = null;
+    try {
+      const parsed = parseJsonLoose(out.reply);
+      normalized = normalizeAiExplainPayload(parsed, question);
+    } catch {
+      normalized = null;
+    }
+
+    if (!normalized) {
+      return { status: 502, error: "Format bedahan AI tidak valid. Coba ulangi sebentar." };
+    }
+
+    // Save permanently to Turso / SQLite so EVERY future user gets it instantly at 0 API cost
+    try {
+      await saveCachedExplanation(question.id, normalized, out.model);
+    } catch (err) {
+      console.error("[useptin:save-explain-cache]", err);
+    }
+
+    return {
+      status: 200,
+      data: {
+        ok: true,
+        questionId: question.id,
+        aiExplain: normalized,
+        cached: false,
+        source: "generated",
+        model: out.model
+      }
+    };
+  })();
+
+  inflightExplainMap.set(question.id, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightExplainMap.delete(question.id);
+  }
 }

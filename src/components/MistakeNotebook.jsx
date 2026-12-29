@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { sectionLabel } from "../lib/quizBuilder.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
+import { requestQuestionExplanation } from "../lib/api.js";
 import RichText from "./RichText.jsx";
 import GrammarFormulaBox from "./GrammarFormulaBox.jsx";
 import AiTutorBox from "./AiTutorBox.jsx";
@@ -32,6 +33,27 @@ export default function MistakeNotebook({
   const [openAiCards, setOpenAiCards] = useState({});
   const [aiAutoPrompts, setAiAutoPrompts] = useState({});
   const [copiedId, setCopiedId] = useState(null);
+  const [deepExplains, setDeepExplains] = useState({});
+  const [enrichingIds, setEnrichingIds] = useState({});
+
+  async function enrichSingleQuestion(qid) {
+    if (!qid || enrichingIds[qid] || deepExplains[qid]) return;
+    setEnrichingIds((prev) => ({ ...prev, [qid]: true }));
+    try {
+      const res = await requestQuestionExplanation({ token: authToken, clientId, questionId: qid });
+      if (res?.aiExplain) {
+        setDeepExplains((prev) => ({ ...prev, [qid]: res.aiExplain }));
+      }
+    } catch {
+      // Non-fatal fallback
+    } finally {
+      setEnrichingIds((prev) => {
+        const next = { ...prev };
+        delete next[qid];
+        return next;
+      });
+    }
+  }
 
   function handleCopyPoints(q, points) {
     const joined = points.map((p) => `- ${p}`).join("\n");
@@ -109,7 +131,9 @@ export default function MistakeNotebook({
             const track = q.trackId ? tracks[q.trackId] : null;
             const passageOpen = Boolean(openPassages[q.id]);
             const aiOpen = Boolean(openAiCards[q.id]);
-            const breakdown = buildQuestionBreakdown(q, { passage, track, globalDictMap });
+            const enrichedQ =
+              !q.aiExplain && deepExplains[q.id] ? { ...q, aiExplain: deepExplains[q.id] } : q;
+            const breakdown = buildQuestionBreakdown(enrichedQ, { passage, track, globalDictMap });
 
             return (
               <article
@@ -191,9 +215,11 @@ export default function MistakeNotebook({
 
                 <div className="border-t border-[var(--border)] pt-3.5">
                   <AnswerExplanationFlow
-                    question={q}
+                    question={enrichedQ}
                     breakdown={breakdown}
                     showVerdictHeader
+                    enriching={Boolean(enrichingIds[q.id])}
+                    onDeepEnrich={!breakdown.isDeepAi ? () => enrichSingleQuestion(q.id) : undefined}
                     isWordSaved={isWordSaved}
                     onSaveWord={onSaveWord}
                     onCopyNote={() => handleCopyPoints(q, breakdown.notebookPoints)}

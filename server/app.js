@@ -18,9 +18,15 @@ import {
   loginUser,
   resolveSessionUser,
   syncUserState,
-  logoutSession
+  logoutSession,
+  getCachedExplanations
 } from "./userStore.js";
-import { getAiConfigStatus, askAiTutor, evaluateRoundWithAi } from "./aiTutor.js";
+import {
+  getAiConfigStatus,
+  askAiTutor,
+  evaluateRoundWithAi,
+  generateQuestionExplanation
+} from "./aiTutor.js";
 
 loadEnvFile();
 
@@ -244,6 +250,23 @@ app.get("/api/dictionary", async (_req, res) => {
   }
 });
 
+async function attachCachedExplanations(bundle) {
+  const qs = bundle?.questions || [];
+  const missingIds = qs.filter((q) => !q.aiExplain).map((q) => q.id);
+  if (missingIds.length === 0) return bundle;
+  try {
+    const cachedMap = await getCachedExplanations(missingIds);
+    for (const q of qs) {
+      if (!q.aiExplain && cachedMap[q.id]) {
+        q.aiExplain = cachedMap[q.id];
+      }
+    }
+  } catch (err) {
+    console.error("[useptin:merge-explain-cache]", err?.message || err);
+  }
+  return bundle;
+}
+
 app.post("/api/quiz", async (req, res) => {
   try {
     const db = await getDb();
@@ -315,7 +338,8 @@ app.post("/api/quiz", async (req, res) => {
       selectedRows = selectBySection(db, topic, wanted, difficulty, excludeSet);
     }
 
-    res.json(hydrateBundle(db, selectedRows));
+    const bundle = await attachCachedExplanations(hydrateBundle(db, selectedRows));
+    res.json(bundle);
   } catch (err) {
     sendServerError(res, "quiz", err);
   }
@@ -328,7 +352,8 @@ app.post("/api/questions/by-ids", async (req, res) => {
     if (ids.length === 0) return res.json({ questions: [], passages: {}, tracks: {} });
     const ph = ids.map(() => "?").join(",");
     const rows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
-    res.json(hydrateBundle(db, rows));
+    const bundle = await attachCachedExplanations(hydrateBundle(db, rows));
+    res.json(bundle);
   } catch (err) {
     sendServerError(res, "questions-by-ids", err);
   }
@@ -459,6 +484,42 @@ app.post("/api/ai/evaluate-round", noStore, async (req, res) => {
     res.json(result.data);
   } catch (err) {
     sendServerError(res, "ai-evaluate-round", err);
+  }
+});
+
+app.post("/api/ai/explain-question", noStore, async (req, res) => {
+  try {
+    const questionId = String(req.body?.questionId || "").trim();
+    if (!questionId) {
+      return res.status(400).json({ ok: false, error: "questionId wajib diisi." });
+    }
+    const db = await getDb();
+    const qRow = queryOne(db, "SELECT * FROM questions WHERE id = ?", [questionId]);
+    if (!qRow) {
+      return res.status(404).json({ ok: false, error: "Soal tidak ditemukan." });
+    }
+    const question = formatQuestionRow(qRow);
+    const passage = question.passageId
+      ? (() => {
+          const pr = queryOne(db, "SELECT * FROM passages WHERE id = ?", [question.passageId]);
+          return pr ? formatPassageRow(pr) : null;
+        })()
+      : null;
+    const track = question.trackId
+      ? (() => {
+          const tr = queryOne(db, "SELECT * FROM audio_tracks WHERE id = ?", [question.trackId]);
+          return tr ? formatTrackRow(tr) : null;
+        })()
+      : null;
+
+    const actorKey = await resolveAiActorKey(req);
+    const result = await generateQuestionExplanation({ question, passage, track, actorKey });
+    if (result.error) {
+      return res.status(result.status).json({ ok: false, error: result.error });
+    }
+    res.json(result.data);
+  } catch (err) {
+    sendServerError(res, "ai-explain-question", err);
   }
 });
 

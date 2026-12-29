@@ -81,6 +81,17 @@ export function queryOne(db, sql, params = []) {
 }
 
 export function formatQuestionRow(r) {
+  let aiExplain = null;
+  if (r.ai_explain_json && typeof r.ai_explain_json === "string") {
+    try {
+      const parsed = JSON.parse(r.ai_explain_json);
+      if (parsed && typeof parsed === "object" && (parsed.casualNote || parsed.keyInsight)) {
+        aiExplain = parsed;
+      }
+    } catch {
+      aiExplain = null;
+    }
+  }
   return {
     id: r.id,
     section: r.section,
@@ -94,7 +105,8 @@ export function formatQuestionRow(r) {
     answer: r.answer,
     translation: r.translation || "",
     quickNote: r.quick_note || "",
-    vocab: JSON.parse(r.vocab_json || "[]")
+    vocab: JSON.parse(r.vocab_json || "[]"),
+    aiExplain
   };
 }
 

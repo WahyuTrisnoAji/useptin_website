@@ -41,6 +41,12 @@ const SCHEMA_STATEMENTS = [
     failures INTEGER NOT NULL DEFAULT 0,
     locked_until TEXT,
     updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS question_explanations (
+    question_id TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
   )`
 ];
 
@@ -539,4 +545,68 @@ export async function incrementStoredAiUsage(bucket, dayPrefix) {
   const row = await store.queryOne("SELECT used FROM ai_daily_usage WHERE bucket = ?", [bucket]);
   await store.persist();
   return Number(row?.used) || 1;
+}
+
+// ================= Permanent Per-Question Bespoke Explanation Cache (Turso / SQLite) =================
+export async function getCachedExplanation(questionId) {
+  const id = String(questionId || "").trim();
+  if (!id) return null;
+  const store = await getUsersDb();
+  const row = await store.queryOne(
+    "SELECT payload_json, model FROM question_explanations WHERE question_id = ?",
+    [id]
+  );
+  if (!row?.payload_json) return null;
+  try {
+    const parsed = JSON.parse(String(row.payload_json));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getCachedExplanations(questionIds = []) {
+  const cleanIds = [...new Set((questionIds || []).map((x) => String(x || "").trim()).filter(Boolean))];
+  if (cleanIds.length === 0) return {};
+  const store = await getUsersDb();
+  const out = {};
+
+  // Chunk into batches of 80 to stay safely within SQLite parameter limits
+  for (let i = 0; i < cleanIds.length; i += 80) {
+    const chunk = cleanIds.slice(i, i + 80);
+    const ph = chunk.map(() => "?").join(",");
+    const rows = await store.queryAll(
+      `SELECT question_id, payload_json FROM question_explanations WHERE question_id IN (${ph})`,
+      chunk
+    );
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(String(r.payload_json || ""));
+        if (parsed && typeof parsed === "object") {
+          out[String(r.question_id)] = parsed;
+        }
+      } catch {
+        // Ignore malformed cache entry
+      }
+    }
+  }
+  return out;
+}
+
+export async function saveCachedExplanation(questionId, payload, model = "") {
+  const id = String(questionId || "").trim();
+  if (!id || !payload || typeof payload !== "object") return false;
+  const store = await getUsersDb();
+  const now = new Date().toISOString();
+  await store.run(
+    `INSERT INTO question_explanations (question_id, payload_json, model, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(question_id) DO UPDATE SET
+       payload_json = excluded.payload_json,
+       model = excluded.model,
+       created_at = excluded.created_at`,
+    [id, JSON.stringify(payload), String(model || "").slice(0, 64), now]
+  );
+  await store.persist();
+  return true;
 }

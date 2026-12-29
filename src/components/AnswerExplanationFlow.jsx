@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ArrowRight, Check, Copy, Plus, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, Copy, Loader2, Plus, Sparkles, X } from "lucide-react";
 import { sectionLabel } from "../lib/quizBuilder.js";
 import { HighlightedSentence } from "./GrammarFormulaBox.jsx";
 import { renderTutorInline } from "./TutorMarkdown.jsx";
@@ -17,6 +17,8 @@ export default function AnswerExplanationFlow({
   breakdown,
   questionNumber = null,
   showVerdictHeader = false,
+  enriching = false,
+  onDeepEnrich,
   isWordSaved,
   onSaveWord,
   onCopyNote,
@@ -58,7 +60,9 @@ export default function AnswerExplanationFlow({
   const hasMeaningOrVocab =
     Boolean(indonesianTranslation) ||
     (detectedVocab && detectedVocab.length > 0) ||
-    Boolean(onAskAiTranslate);
+    Boolean(onAskAiTranslate) ||
+    Boolean(onDeepEnrich) ||
+    enriching;
 
   const showQuickNote =
     understandingKey?.whyText &&
@@ -125,18 +129,23 @@ export default function AnswerExplanationFlow({
                   <em className="italic text-[var(--ink-muted)]">&ldquo;{indonesianTranslation}&rdquo;</em>
                 </p>
               </div>
+            ) : enriching ? (
+              <div className="flex items-center gap-2 text-xs font-medium text-[var(--brand)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                <span>Sedang membedah khusus soal ini (arti, kosakata &amp; jebakan opsi)...</span>
+              </div>
             ) : (
-              onAskAiTranslate && (
+              (onDeepEnrich || onAskAiTranslate) && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ink)]" />
-                  <strong className="font-semibold text-[var(--ink)]">Arti kalimat:</strong>
+                  <strong className="font-semibold text-[var(--ink)]">Arti &amp; bedahan lengkap:</strong>
                   <button
                     type="button"
-                    onClick={onAskAiTranslate}
-                    className="no-print inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)] hover:border-[var(--brand)] cursor-pointer"
+                    onClick={onDeepEnrich || onAskAiTranslate}
+                    className="no-print inline-flex items-center gap-1 rounded-lg border border-[var(--brand-border)] bg-[var(--brand-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--brand)] hover:opacity-90 cursor-pointer"
                   >
                     <Sparkles className="h-3 w-3" />
-                    <span>Terjemahkan pakai Tutor AI</span>
+                    <span>{onDeepEnrich ? "Bedah khusus soal ini (disimpan permanen)" : "Terjemahkan pakai Tutor AI"}</span>
                   </button>
                 </div>
               )
@@ -237,12 +246,14 @@ export default function AnswerExplanationFlow({
             )}
 
             {wrongPickNote && (
-              <p className="m-0 text-[14px] text-[var(--ink-muted)]">{wrongPickNote}</p>
+              <p className="m-0 text-[14px] text-[var(--ink-muted)]">
+                {renderTutorInline(wrongPickNote)}
+              </p>
             )}
 
             {showQuickNote && (
               <p className="m-0 text-[14.5px] leading-[1.75] text-[var(--ink)]">
-                {understandingKey.whyText}
+                {renderTutorInline(understandingKey.whyText)}
               </p>
             )}
 

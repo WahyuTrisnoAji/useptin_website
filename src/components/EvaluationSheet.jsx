@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { sectionLabel } from "../lib/quizBuilder.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
+import { requestQuestionExplanation } from "../lib/api.js";
 import RichText from "./RichText.jsx";
 import MemeReaction from "./MemeReaction.jsx";
 import GrammarFormulaBox from "./GrammarFormulaBox.jsx";
@@ -61,10 +62,51 @@ export default function EvaluationSheet({
   const [openAiCards, setOpenAiCards] = useState({});
   const [aiAutoPrompts, setAiAutoPrompts] = useState({});
   const [copiedId, setCopiedId] = useState(null);
+  const [deepExplains, setDeepExplains] = useState({});
+  const [enrichingIds, setEnrichingIds] = useState({});
 
   const { label, questions, answers, correctCount, estScore, focusQuestionId } = result;
   const total = questions.length;
   const pct = Math.round((correctCount / Math.max(1, total)) * 100);
+
+  async function enrichSingleQuestion(qid) {
+    if (!qid || enrichingIds[qid] || deepExplains[qid]) return;
+    setEnrichingIds((prev) => ({ ...prev, [qid]: true }));
+    try {
+      const res = await requestQuestionExplanation({ token: authToken, clientId, questionId: qid });
+      if (res?.aiExplain) {
+        setDeepExplains((prev) => ({ ...prev, [qid]: res.aiExplain }));
+      }
+    } catch {
+      // Non-fatal fallback
+    } finally {
+      setEnrichingIds((prev) => {
+        const next = { ...prev };
+        delete next[qid];
+        return next;
+      });
+    }
+  }
+
+  // Smoothly auto-enrich up to 5 uncached wrong questions on small sessions (never floods on 140-Q tryout)
+  useEffect(() => {
+    const uncachedWrong = questions
+      .filter((q) => answers[q.id] !== q.answer && !q.aiExplain && !deepExplains[q.id])
+      .slice(0, 5);
+    if (uncachedWrong.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const q of uncachedWrong) {
+        if (cancelled) break;
+        await enrichSingleQuestion(q.id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
 
   useEffect(() => {
     if (!focusQuestionId) return;
@@ -240,7 +282,9 @@ export default function EvaluationSheet({
             const passageExpanded = Boolean(openPassages[q.id]);
             const aiOpen = Boolean(openAiCards[q.id]);
 
-            const breakdown = buildQuestionBreakdown(q, {
+            const enrichedQ =
+              !q.aiExplain && deepExplains[q.id] ? { ...q, aiExplain: deepExplains[q.id] } : q;
+            const breakdown = buildQuestionBreakdown(enrichedQ, {
               userAnswer: userAns,
               passage,
               track,
@@ -428,10 +472,12 @@ export default function EvaluationSheet({
                 {/* ORDERED 4-STEP EXPLANATION FLOW (Verdict -> Arti & Kosakata -> Kunci Soal -> Catatan Santai) */}
                 <div className="border-t border-[var(--border)] pt-4">
                   <AnswerExplanationFlow
-                    question={q}
+                    question={enrichedQ}
                     breakdown={breakdown}
                     questionNumber={num}
                     showVerdictHeader
+                    enriching={Boolean(enrichingIds[q.id])}
+                    onDeepEnrich={!breakdown.isDeepAi ? () => enrichSingleQuestion(q.id) : undefined}
                     isWordSaved={isWordSaved}
                     onSaveWord={onSaveWord}
                     onCopyNote={() => handleCopyPointsToNote(q, breakdown.notebookPoints)}

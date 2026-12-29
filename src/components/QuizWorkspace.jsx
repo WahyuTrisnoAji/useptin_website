@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, X, Clock, CheckCircle2, AlertCircle } fro
 import { sectionLabel, sectionPromptHint } from "../lib/quizBuilder.js";
 import { resolveGrammarFormula } from "../lib/grammarFormula.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
+import { requestQuestionExplanation } from "../lib/api.js";
 import { stopSpeaking } from "../lib/speech.js";
 import RichText from "./RichText.jsx";
 import AudioBar from "./AudioBar.jsx";
@@ -64,6 +65,9 @@ export default function QuizWorkspace({
   const [fbTab, setFbTab] = useState("core");
   const [pendingAiPrompt, setPendingAiPrompt] = useState(null);
   const [copiedNoteId, setCopiedNoteId] = useState(null);
+  const [deepExplains, setDeepExplains] = useState({});
+  const [enrichingIds, setEnrichingIds] = useState({});
+  const [attemptedEnrichIds, setAttemptedEnrichIds] = useState({});
 
   // Calculate current correct streak in Mode Belajar
   let streak = 0;
@@ -81,6 +85,39 @@ export default function QuizWorkspace({
     setFbTab("core");
     setPendingAiPrompt(null);
   }, [q.id]);
+
+  // Auto-generate & permanently cache bespoke explanation when user answers an uncached question
+  useEffect(() => {
+    if (!showFeedback || !q?.id) return;
+    if (q.aiExplain || deepExplains[q.id] || enrichingIds[q.id] || attemptedEnrichIds[q.id]) return;
+
+    let alive = true;
+    setEnrichingIds((prev) => ({ ...prev, [q.id]: true }));
+    setAttemptedEnrichIds((prev) => ({ ...prev, [q.id]: true }));
+
+    requestQuestionExplanation({ token: authToken, clientId, questionId: q.id })
+      .then((res) => {
+        if (alive && res?.aiExplain) {
+          setDeepExplains((prev) => ({ ...prev, [q.id]: res.aiExplain }));
+        }
+      })
+      .catch(() => {
+        // Silent graceful fallback to instant local breakdown
+      })
+      .finally(() => {
+        if (alive) {
+          setEnrichingIds((prev) => {
+            const next = { ...prev };
+            delete next[q.id];
+            return next;
+          });
+        }
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [showFeedback, q?.id, q?.aiExplain, authToken, clientId, deepExplains, enrichingIds, attemptedEnrichIds]);
 
   useEffect(() => () => stopSpeaking(), []);
 
@@ -133,7 +170,8 @@ export default function QuizWorkspace({
     if (!showFeedback) return null;
     const isDialogue = track && track.lines.length > 1;
     const formulaInfo = resolveGrammarFormula(q);
-    const breakdown = buildQuestionBreakdown(q, {
+    const enrichedQ = !q.aiExplain && deepExplains[q.id] ? { ...q, aiExplain: deepExplains[q.id] } : q;
+    const breakdown = buildQuestionBreakdown(enrichedQ, {
       userAnswer: userAns,
       passage,
       track,
@@ -288,8 +326,9 @@ export default function QuizWorkspace({
           <TransitionPanel activeKey={`${q.id}-${fbTab}`}>
           {fbTab === "core" && (
             <AnswerExplanationFlow
-              question={q}
+              question={enrichedQ}
               breakdown={breakdown}
+              enriching={Boolean(enrichingIds[q.id])}
               isWordSaved={isWordSaved}
               onSaveWord={onSaveWord}
               onCopyNote={handleCopyCasualNote}
