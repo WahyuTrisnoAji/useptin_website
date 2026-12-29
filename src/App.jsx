@@ -32,6 +32,7 @@ import VocabView from "./components/VocabView.jsx";
 import MistakeNotebook from "./components/MistakeNotebook.jsx";
 import ReferenceView from "./components/ReferenceView.jsx";
 import TutorChatView from "./components/TutorChatView.jsx";
+import SiteFooter from "./components/SiteFooter.jsx";
 
 const TOPIC_LABELS = {
   mixed: "Latihan Campuran",
@@ -861,21 +862,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="no-print border-t border-[var(--border)] bg-[var(--bg-canvas)]">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-[var(--ink-faint)] sm:px-6">
-          <div className="flex items-center gap-2">
-            <span className="font-display font-bold text-[var(--ink)]">useptin</span>
-            <span className="text-[var(--border-strong)]">·</span>
-            <span>
-              Dibuat oleh{" "}
-              <span className="font-semibold text-[var(--ink-muted)]">wahyutris</span>
-            </span>
-          </div>
-          <span className="rounded-md border border-[var(--border)] bg-[var(--bg-soft)] px-2 py-0.5 font-medium tabular-nums text-[var(--ink-muted)]">
-            v{APP_VERSION}
-          </span>
-        </div>
-      </footer>
+      <SiteFooter version={APP_VERSION} />
 
       <TargetModal
         open={targetModalOpen}
