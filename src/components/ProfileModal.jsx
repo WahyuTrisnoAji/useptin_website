@@ -37,6 +37,7 @@ function formatSyncTime(iso) {
 export default function ProfileModal({
   open,
   auth,
+  clientId,
   syncStatus,
   currentState,
   doneCount,
@@ -93,13 +94,15 @@ export default function ProfileModal({
         const res = await registerProfile({
           username: cleanUser,
           pin: cleanPin,
-          initialState: currentState
+          initialState: currentState,
+          clientId
         });
         onAuthSuccess({ ...res, mode: "register" });
       } else {
         const res = await loginProfile({
           username: cleanUser,
-          pin: cleanPin
+          pin: cleanPin,
+          clientId
         });
         onAuthSuccess({ ...res, mode: "login" });
       }

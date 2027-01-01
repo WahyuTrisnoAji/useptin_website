@@ -8,24 +8,20 @@ import {
 
 loadEnvFile();
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const FAST_FLASH_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-flash-lite-latest"
+];
 const FALLBACK_MODELS = [
   DEFAULT_MODEL,
-  "gemini-4-hydrogen",
-  "gemini-4-neon",
-  "gemini-3.8-flash",
-  "gemini-3.5-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-flash-latest"
+  ...FAST_FLASH_MODELS,
+  "gemini-3.8-flash"
 ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
 
-const FAST_EXPLAIN_MODELS = [
-  "gemini-3.1-flash-lite",
-  "gemini-3.5-flash-lite",
-  "gemini-flash-lite-latest",
-  "gemini-3.8-flash",
-  DEFAULT_MODEL
-].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+// Fast-only chain for per-question explanations & 5-question round evaluations (never hangs on heavy reasoning models!)
+const FAST_EXPLAIN_MODELS = [...FAST_FLASH_MODELS];
 
 const DAILY_LIMIT = Math.max(5, Math.min(200, Number(process.env.AI_DAILY_LIMIT) || 40));
 
@@ -248,6 +244,7 @@ async function runWithModelFallback({
   contents,
   maxOutputTokens,
   timeoutMs,
+  totalBudgetMs = 24000,
   responseMimeType = null,
   modelList = null
 }) {
@@ -258,11 +255,16 @@ async function runWithModelFallback({
 
   let lastErr = "Gagal menghubungi layanan Gemini.";
   let lastStatus = 502;
+  const deadline = Date.now() + totalBudgetMs;
 
   for (const modelName of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining < 2500) break;
+    const attemptTimeout = Math.min(timeoutMs, remaining);
+
     const resp = await callGeminiModel(apiKey, modelName, systemText, contents, {
       maxOutputTokens,
-      timeoutMs,
+      timeoutMs: attemptTimeout,
       responseMimeType
     });
 
@@ -360,8 +362,10 @@ export async function askAiTutor({
     apiKey,
     systemText,
     contents,
-    maxOutputTokens: 1800,
-    timeoutMs: 20000
+    maxOutputTokens: 1600,
+    timeoutMs: 12000,
+    totalBudgetMs: 22000,
+    modelList: FAST_EXPLAIN_MODELS
   });
 
   if (!out.ok) {
@@ -415,8 +419,10 @@ export async function evaluateRoundWithAi({ actorKey, items = [], label = "Latih
     apiKey,
     systemText: buildRoundEvalSystemInstruction(),
     contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-    maxOutputTokens: 4000,
-    timeoutMs: 32000
+    maxOutputTokens: 3200,
+    timeoutMs: 16000,
+    totalBudgetMs: 26000,
+    modelList: FAST_EXPLAIN_MODELS
   });
 
   if (!out.ok) {
@@ -634,8 +640,9 @@ export async function generateQuestionExplanation({
       apiKey,
       systemText: buildDeepQuestionSystemPrompt(),
       contents: [{ role: "user", parts: [{ text: buildDeepQuestionUserPrompt(question, passage, track) }] }],
-      maxOutputTokens: 950,
-      timeoutMs: 12000,
+      maxOutputTokens: 850,
+      timeoutMs: 8500,
+      totalBudgetMs: 14000,
       responseMimeType: "application/json",
       modelList: FAST_EXPLAIN_MODELS
     });

@@ -47,7 +47,25 @@ const SCHEMA_STATEMENTS = [
     payload_json TEXT NOT NULL,
     model TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
-  )`
+  )`,
+  `CREATE TABLE IF NOT EXISTS test_history (
+    id TEXT PRIMARY KEY,
+    owner_key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT 'mixed',
+    study_mode TEXT NOT NULL DEFAULT 'learn',
+    difficulty TEXT NOT NULL DEFAULT 'all',
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    est_score INTEGER,
+    duration_sec INTEGER NOT NULL DEFAULT 0,
+    best_streak INTEGER NOT NULL DEFAULT 0,
+    question_ids_json TEXT NOT NULL,
+    answers_json TEXT NOT NULL,
+    section_breakdown_json TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_test_history_owner_time ON test_history(owner_key, created_at DESC)`
 ];
 
 const MAX_USER_LOGIN_FAILURES = 6;
@@ -249,6 +267,9 @@ function sanitizeStatePayload(rawState) {
       rawState.questionStats && typeof rawState.questionStats === "object"
         ? rawState.questionStats
         : {},
+    seenIds: Array.isArray(rawState.seenIds)
+      ? [...new Set(rawState.seenIds.map((x) => String(x || "").trim()).filter(Boolean))].slice(-4000)
+      : [],
     personalNotes:
       rawState.personalNotes && typeof rawState.personalNotes === "object"
         ? rawState.personalNotes
@@ -609,4 +630,222 @@ export async function saveCachedExplanation(questionId, payload, model = "") {
   );
   await store.persist();
   return true;
+}
+
+// ================= Persistent Test History Table (Turso / SQLite) =================
+function formatHistoryRow(r, includeDetails = false) {
+  let sectionBreakdown = null;
+  if (r.section_breakdown_json) {
+    try {
+      sectionBreakdown = JSON.parse(String(r.section_breakdown_json));
+    } catch {
+      sectionBreakdown = null;
+    }
+  }
+  const base = {
+    id: String(r.id),
+    label: String(r.label || "Latihan"),
+    topic: String(r.topic || "mixed"),
+    studyMode: String(r.study_mode || "learn"),
+    difficulty: String(r.difficulty || "all"),
+    correct: Number(r.correct_count) || 0,
+    total: Number(r.total_count) || 0,
+    estScore: r.est_score !== null && r.est_score !== undefined ? Number(r.est_score) : null,
+    durationSec: Number(r.duration_sec) || 0,
+    bestStreak: Number(r.best_streak) || 0,
+    sectionBreakdown,
+    createdAt: String(r.created_at || "")
+  };
+  if (includeDetails) {
+    let questionIds = [];
+    let answers = {};
+    try {
+      const qParsed = JSON.parse(String(r.question_ids_json || "[]"));
+      if (Array.isArray(qParsed)) questionIds = qParsed.map((x) => String(x));
+    } catch {
+      questionIds = [];
+    }
+    try {
+      const aParsed = JSON.parse(String(r.answers_json || "{}"));
+      if (aParsed && typeof aParsed === "object" && !Array.isArray(aParsed)) answers = aParsed;
+    } catch {
+      answers = {};
+    }
+    return { ...base, questionIds, answers };
+  }
+  return base;
+}
+
+export async function saveTestHistoryEntry(ownerKey, entry) {
+  const cleanOwner = String(ownerKey || "").trim().slice(0, 80);
+  if (!cleanOwner) throw new Error("ownerKey wajib diisi");
+
+  const questionIds = Array.isArray(entry?.questionIds)
+    ? entry.questionIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 160)
+    : [];
+  if (questionIds.length === 0) throw new Error("Daftar soal riwayat kosong");
+
+  const rawAnswers = entry?.answers && typeof entry.answers === "object" ? entry.answers : {};
+  const cleanAnswers = {};
+  for (const qid of questionIds) {
+    const val = rawAnswers[qid];
+    if (typeof val === "string" && /^[A-E]$/.test(val)) {
+      cleanAnswers[qid] = val;
+    }
+  }
+
+  const id = "hist_" + crypto.randomBytes(10).toString("hex");
+  const now = new Date().toISOString();
+  const label = String(entry?.label || "Latihan").trim().slice(0, 100);
+  const topic = String(entry?.topic || "mixed").trim().slice(0, 32);
+  const studyMode = entry?.studyMode === "exam" ? "exam" : "learn";
+  const difficulty = ["standard", "hard"].includes(entry?.difficulty) ? entry.difficulty : "all";
+  const correctCount = Math.max(0, Math.min(questionIds.length, Number(entry?.correctCount) || 0));
+  const totalCount = questionIds.length;
+  const estScore =
+    entry?.estScore !== null && entry?.estScore !== undefined && Number.isFinite(Number(entry.estScore))
+      ? Math.round(Number(entry.estScore))
+      : null;
+  const durationSec = Math.max(0, Math.min(86400, Math.round(Number(entry?.durationSec) || 0)));
+  const bestStreak = Math.max(0, Math.min(questionIds.length, Math.round(Number(entry?.bestStreak) || 0)));
+  const sectionBreakdownJson =
+    entry?.sectionBreakdown && typeof entry.sectionBreakdown === "object"
+      ? JSON.stringify(entry.sectionBreakdown)
+      : null;
+
+  const store = await getUsersDb();
+  await store.run(
+    `INSERT INTO test_history (
+      id, owner_key, label, topic, study_mode, difficulty,
+      correct_count, total_count, est_score, duration_sec, best_streak,
+      question_ids_json, answers_json, section_breakdown_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      cleanOwner,
+      label,
+      topic,
+      studyMode,
+      difficulty,
+      correctCount,
+      totalCount,
+      estScore,
+      durationSec,
+      bestStreak,
+      JSON.stringify(questionIds),
+      JSON.stringify(cleanAnswers),
+      sectionBreakdownJson,
+      now
+    ]
+  );
+
+  // Keep up to 120 most recent tests per owner so DB stays lean
+  await store.run(
+    `DELETE FROM test_history
+     WHERE owner_key = ?
+       AND id NOT IN (
+         SELECT id FROM test_history WHERE owner_key = ? ORDER BY created_at DESC LIMIT 120
+       )`,
+    [cleanOwner, cleanOwner]
+  );
+  await store.persist();
+
+  return {
+    id,
+    label,
+    topic,
+    studyMode,
+    difficulty,
+    correct: correctCount,
+    total: totalCount,
+    estScore,
+    durationSec,
+    bestStreak,
+    sectionBreakdown: entry?.sectionBreakdown || null,
+    createdAt: now
+  };
+}
+
+export async function listTestHistory(ownerKey, limit = 80) {
+  const cleanOwner = String(ownerKey || "").trim().slice(0, 80);
+  if (!cleanOwner) return [];
+  const cap = Math.max(1, Math.min(120, Number(limit) || 80));
+  const store = await getUsersDb();
+  const rows = await store.queryAll(
+    `SELECT id, label, topic, study_mode, difficulty, correct_count, total_count,
+            est_score, duration_sec, best_streak, section_breakdown_json, created_at
+     FROM test_history
+     WHERE owner_key = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [cleanOwner, cap]
+  );
+  return rows.map((r) => formatHistoryRow(r, false));
+}
+
+export async function getTestHistoryEntry(ownerKey, historyId) {
+  const cleanOwner = String(ownerKey || "").trim().slice(0, 80);
+  const cleanId = String(historyId || "").trim().slice(0, 64);
+  if (!cleanOwner || !cleanId) return null;
+  const store = await getUsersDb();
+  const row = await store.queryOne(
+    `SELECT * FROM test_history WHERE id = ? AND owner_key = ?`,
+    [cleanId, cleanOwner]
+  );
+  return row ? formatHistoryRow(row, true) : null;
+}
+
+export async function deleteTestHistoryEntry(ownerKey, historyId) {
+  const cleanOwner = String(ownerKey || "").trim().slice(0, 80);
+  const cleanId = String(historyId || "").trim().slice(0, 64);
+  if (!cleanOwner || !cleanId) return false;
+  const store = await getUsersDb();
+  await store.run("DELETE FROM test_history WHERE id = ? AND owner_key = ?", [cleanId, cleanOwner]);
+  await store.persist();
+  return true;
+}
+
+export async function clearTestHistory(ownerKey) {
+  const cleanOwner = String(ownerKey || "").trim().slice(0, 80);
+  if (!cleanOwner) return false;
+  const store = await getUsersDb();
+  await store.run("DELETE FROM test_history WHERE owner_key = ?", [cleanOwner]);
+  await store.persist();
+  return true;
+}
+
+export async function migrateGuestHistoryToUser(guestClientId, userId) {
+  const cid = String(guestClientId || "").trim().slice(0, 64);
+  const uid = String(userId || "").trim().slice(0, 64);
+  if (!cid || !uid) return;
+  const store = await getUsersDb();
+  await store.run("UPDATE test_history SET owner_key = ? WHERE owner_key = ?", [
+    `user:${uid}`,
+    `guest:${cid}`
+  ]);
+  await store.persist();
+}
+
+export async function getOwnerHistoryQuestionIds(ownerKey) {
+  const cleanOwner = String(ownerKey || "").trim().slice(0, 80);
+  if (!cleanOwner) return [];
+  const store = await getUsersDb();
+  const rows = await store.queryAll(
+    "SELECT question_ids_json FROM test_history WHERE owner_key = ? ORDER BY created_at DESC LIMIT 120",
+    [cleanOwner]
+  );
+  const ids = new Set();
+  for (const r of rows) {
+    try {
+      const arr = JSON.parse(String(r.question_ids_json || "[]"));
+      if (Array.isArray(arr)) {
+        for (const id of arr) {
+          if (id) ids.add(String(id));
+        }
+      }
+    } catch {
+      // Ignore malformed row
+    }
+  }
+  return Array.from(ids);
 }

@@ -4,6 +4,7 @@ import {
   loadState,
   saveState,
   normalizeState,
+  mergeProfileStates,
   loadAuthSession,
   saveAuthSession
 } from "./lib/storage.js";
@@ -16,7 +17,12 @@ import {
   sendAttempts,
   fetchMyProfile,
   syncProfileState,
-  logoutProfile
+  logoutProfile,
+  fetchTestHistory,
+  saveTestHistory,
+  fetchTestHistoryDetail,
+  deleteTestHistoryItem,
+  clearAllTestHistory
 } from "./lib/api.js";
 import { calcUseptScore, clampTargetScore } from "./lib/scoring.js";
 import { stopSpeaking } from "./lib/speech.js";
@@ -70,6 +76,8 @@ export default function App() {
   const [loadingQuiz, setLoadingQuiz] = useState(false);
   const [session, setSession] = useState(null);
   const [evalResult, setEvalResult] = useState(null);
+  const [dbHistory, setDbHistory] = useState([]);
+  const [openingHistoryId, setOpeningHistoryId] = useState(null);
   const [mistakeBundle, setMistakeBundle] = useState({ questions: [], passages: {}, tracks: {} });
   const [seedTutorReview, setSeedTutorReview] = useState(null);
   const [toast, setToast] = useState("");
@@ -91,10 +99,15 @@ export default function App() {
     fetchMyProfile(token)
       .then((res) => {
         if (!alive) return;
-        const fresh = normalizeState(res.state);
-        skipNextSyncRef.current = true;
-        saveState(fresh, res.user.username);
-        setState(fresh);
+        const localSaved = loadState(res.user.username);
+        const merged = mergeProfileStates(localSaved, res.state);
+        const localHadMore =
+          Object.keys(merged.questionStats).length >
+            Object.keys(normalizeState(res.state).questionStats).length ||
+          (merged.seenIds?.length || 0) > (normalizeState(res.state).seenIds?.length || 0);
+        skipNextSyncRef.current = !localHadMore;
+        saveState(merged, res.user.username);
+        setState(merged);
         const updatedAuth = {
           token,
           username: res.user.username,
@@ -123,6 +136,22 @@ export default function App() {
       alive = false;
     };
   }, []);
+
+  // Load persistent test history from Turso / SQLite database on startup & account change
+  const refreshDbHistory = useCallback(
+    async (overrideToken = undefined) => {
+      const tk = overrideToken !== undefined ? overrideToken : auth?.token || null;
+      const items = await fetchTestHistory({ token: tk, clientId });
+      if (Array.isArray(items)) {
+        setDbHistory(items);
+      }
+    },
+    [auth?.token, clientId]
+  );
+
+  useEffect(() => {
+    refreshDbHistory();
+  }, [refreshDbHistory]);
 
   // Load lightweight metadata + dictionary from Backend API
   useEffect(() => {
@@ -236,6 +265,26 @@ export default function App() {
 
   const doneCount = useMemo(() => Object.keys(state.questionStats).length, [state.questionStats]);
 
+  const allSeenIds = useMemo(
+    () => [...new Set([...Object.keys(state.questionStats), ...(state.seenIds || [])])],
+    [state.questionStats, state.seenIds]
+  );
+
+  const handleMarkQuestionsSeen = useCallback(
+    (ids = [], cycleReset = false) => {
+      const clean = (ids || []).map((x) => String(x || "").trim()).filter(Boolean);
+      if (clean.length === 0) return;
+      setState((prev) => ({
+        ...prev,
+        seenIds: [...new Set([...(prev.seenIds || []), ...clean])]
+      }));
+      if (cycleReset) {
+        showToast("Semua soal unik di kategori ini sudah habis terpakai — mulai putaran acak baru!");
+      }
+    },
+    [showToast]
+  );
+
   // Estimate USEPT score from tracked per-section stats stored on questionStats
   const estScore = useMemo(() => {
     const entries = Object.values(state.questionStats);
@@ -322,7 +371,7 @@ export default function App() {
   }, []);
 
   const handleRecordTutorRound = useCallback(
-    ({ questions = [], answers = {}, label = "Tutor Chat" }) => {
+    ({ questions = [], answers = {}, label = "Tutor Chat", topic = "mixed", difficulty = "all" }) => {
       if (!questions.length) return;
       const correctLocal = questions.filter((q) => answers[q.id] === q.answer).length;
       const attemptPayload = questions.map((q) => ({
@@ -331,6 +380,28 @@ export default function App() {
         isCorrect: answers[q.id] === q.answer
       }));
       sendAttempts(auth?.username || clientId, attemptPayload);
+
+      // Persist full round to database immediately so it can be reviewed later even after closing browser
+      saveTestHistory({
+        token: auth?.token || null,
+        clientId,
+        entry: {
+          label,
+          topic,
+          studyMode: "learn",
+          difficulty,
+          correctCount: correctLocal,
+          questionIds: questions.map((q) => q.id),
+          answers,
+          estScore: null,
+          durationSec: 0,
+          bestStreak: 0
+        }
+      }).then((savedItem) => {
+        if (savedItem) {
+          setDbHistory((prev) => [savedItem, ...prev.filter((x) => x.id !== savedItem.id)]);
+        }
+      });
 
       setState((prev) => {
         const nextStats = { ...prev.questionStats };
@@ -358,17 +429,24 @@ export default function App() {
           minute: "2-digit"
         });
 
-        return {
+        const nextState = {
           ...prev,
           questionStats: nextStats,
+          seenIds: [...new Set([...(prev.seenIds || []), ...questions.map((q) => q.id)])],
           history: [
             ...prev.history,
             { label, date: dateStr, correct: correctLocal, total: questions.length, estScore: null }
           ]
         };
+
+        // Flush profile sync immediately so closing tab right after finishing never loses data
+        if (auth?.token) {
+          syncProfileState(auth.token, nextState).catch(() => {});
+        }
+        return nextState;
       });
     },
-    [auth?.username, clientId]
+    [auth?.token, auth?.username, clientId]
   );
 
   const finalizeSession = useCallback(
@@ -376,7 +454,7 @@ export default function App() {
       if (!activeSess) return;
       stopSpeaking();
 
-      const { questions, tracks, passages, answers, label, topic, config, startedAt } = activeSess;
+      const { questions, tracks, passages, answers, label, topic, config, startedAt, studyMode } = activeSess;
       const correctLocal = questions.filter((q) => answers[q.id] === q.answer).length;
 
       let bestStreak = 0;
@@ -424,6 +502,29 @@ export default function App() {
       }));
       sendAttempts(auth?.username || clientId, attemptPayload);
 
+      // Persist complete test session to Turso / SQLite database immediately!
+      saveTestHistory({
+        token: auth?.token || null,
+        clientId,
+        entry: {
+          label,
+          topic: topic || "mixed",
+          studyMode: studyMode || config?.studyMode || "learn",
+          difficulty: config?.difficulty || "all",
+          correctCount: correctLocal,
+          questionIds: questions.map((q) => q.id),
+          answers,
+          estScore: estLocal,
+          sectionBreakdown,
+          durationSec,
+          bestStreak
+        }
+      }).then((savedItem) => {
+        if (savedItem) {
+          setDbHistory((prev) => [savedItem, ...prev.filter((x) => x.id !== savedItem.id)]);
+        }
+      });
+
       setState((prev) => {
         const nextStats = { ...prev.questionStats };
         for (const q of questions) {
@@ -445,18 +546,25 @@ export default function App() {
           minute: "2-digit"
         });
 
-        return {
+        const nextState = {
           ...prev,
           questionStats: nextStats,
+          seenIds: [...new Set([...(prev.seenIds || []), ...questions.map((q) => q.id)])],
           history: [
             ...prev.history,
             { label, date: dateStr, correct: correctLocal, total: questions.length, estScore: estLocal }
           ]
         };
+
+        if (auth?.token) {
+          syncProfileState(auth.token, nextState).catch(() => {});
+        }
+        return nextState;
       });
 
       setEvalResult({
         stage: "closing",
+        fromHistory: false,
         focusQuestionId: null,
         label,
         config: config || { studyMode: "learn", topic: topic || "mixed", count: questions.length, difficulty: "all" },
@@ -473,8 +581,74 @@ export default function App() {
       setSession(null);
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
-    [auth?.username, clientId]
+    [auth?.token, auth?.username, clientId]
   );
+
+  async function handleOpenHistoryEvaluation(historyId) {
+    if (!historyId || openingHistoryId) return;
+    setOpeningHistoryId(historyId);
+    try {
+      const ev = await fetchTestHistoryDetail({
+        token: auth?.token || null,
+        clientId,
+        historyId
+      });
+      if (!ev.questions || ev.questions.length === 0) {
+        showToast("Soal pada riwayat ini tidak ditemukan.");
+        return;
+      }
+      stopSpeaking();
+      setActiveView("practice");
+      setEvalResult({
+        stage: "review",
+        fromHistory: true,
+        focusQuestionId: null,
+        label: ev.label,
+        config: {
+          studyMode: ev.studyMode || "learn",
+          topic: ev.topic || "mixed",
+          count: ev.questions.length,
+          difficulty: ev.difficulty || "all"
+        },
+        questions: ev.questions,
+        tracks: ev.tracks || {},
+        passages: ev.passages || {},
+        answers: ev.answers || {},
+        correctCount: ev.correctCount,
+        estScore: ev.estScore,
+        sectionBreakdown: ev.sectionBreakdown || null,
+        durationSec: ev.durationSec || 0,
+        bestStreak: ev.bestStreak || 0
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      showToast(err?.message || "Gagal membuka riwayat evaluasi.");
+    } finally {
+      setOpeningHistoryId(null);
+    }
+  }
+
+  async function handleDeleteHistoryItem(historyId) {
+    if (!historyId) return;
+    try {
+      await deleteTestHistoryItem({ token: auth?.token || null, clientId, historyId });
+      setDbHistory((prev) => prev.filter((item) => item.id !== historyId));
+      showToast("Riwayat tes dihapus");
+    } catch {
+      showToast("Gagal menghapus riwayat tes");
+    }
+  }
+
+  async function handleClearAllHistory() {
+    try {
+      await clearAllTestHistory({ token: auth?.token || null, clientId });
+      setDbHistory([]);
+      setState((prev) => ({ ...prev, history: [] }));
+      showToast("Semua riwayat tes berhasil dihapus");
+    } catch {
+      showToast("Gagal menghapus semua riwayat");
+    }
+  }
 
   function handleAuthSuccess({ token, user, state: serverState, mode }) {
     const nextAuth = {
@@ -492,6 +666,7 @@ export default function App() {
     setSyncStatus("saved");
     setEvalResult(null);
     setProfileModalOpen(false);
+    refreshDbHistory(token);
     showToast(
       mode === "register"
         ? `Profil @${user.username} siap & progres tersimpan!`
@@ -526,6 +701,7 @@ export default function App() {
     setEvalResult(null);
     setState(loadState(null));
     setProfileModalOpen(false);
+    refreshDbHistory(null);
     showToast("Berhasil keluar. Progres akunmu tetap aman.");
   }
 
@@ -552,19 +728,27 @@ export default function App() {
   async function startPractice({ studyMode, topic, count = 5, difficulty = "all" }) {
     setLoadingQuiz(true);
     try {
-      const seenIds = Object.keys(state.questionStats);
       const bundle = await fetchQuizBundle({
         topic,
         count,
         difficulty,
-        excludeIds: seenIds,
+        excludeIds: allSeenIds,
         includeIds: topic === "wrong" ? wrongIds : [],
-        stats: state.questionStats
+        stats: state.questionStats,
+        token: auth?.token || null,
+        clientId
       });
 
       if (!bundle.questions || bundle.questions.length === 0) {
         showToast(topic === "wrong" ? "Semua soal salah sudah beres!" : "Soal tidak ditemukan untuk pilihan ini.");
         return;
+      }
+
+      if (topic !== "wrong") {
+        handleMarkQuestionsSeen(
+          bundle.questions.map((q) => q.id),
+          Boolean(bundle.cycleReset)
+        );
       }
 
       stopSpeaking();
@@ -751,12 +935,16 @@ export default function App() {
                 onSavePersonalNote={handleSavePersonalNote}
                 isWordSaved={isWordSaved}
                 onSaveWord={handleSaveWord}
-                onBackToSummary={() => {
-                  setEvalResult((prev) =>
-                    prev ? { ...prev, stage: "closing", focusQuestionId: null } : null
-                  );
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
+                onBackToSummary={
+                  evalResult.fromHistory
+                    ? null
+                    : () => {
+                        setEvalResult((prev) =>
+                          prev ? { ...prev, stage: "closing", focusQuestionId: null } : null
+                        );
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }
+                }
                 onPlayAgain={() =>
                   startPractice(
                     evalResult.config || {
@@ -783,10 +971,16 @@ export default function App() {
             <PracticeHome
               meta={meta}
               doneCount={doneCount}
+              uniqueSeenCount={allSeenIds.length}
               estScore={estScore}
               targetScore={state.targetScore || 400}
               wrongCount={wrongIds.length}
               history={state.history}
+              dbHistory={dbHistory}
+              openingHistoryId={openingHistoryId}
+              onOpenHistory={handleOpenHistoryEvaluation}
+              onDeleteHistory={handleDeleteHistoryItem}
+              onClearHistory={handleClearAllHistory}
               loadingQuiz={loadingQuiz}
               onOpenTargetModal={() => setTargetModalOpen(true)}
               onOpenTutorChat={() => {
@@ -803,12 +997,15 @@ export default function App() {
             isActive={activeView === "tutor"}
             meta={meta}
             authToken={auth?.token || null}
+            authUsername={auth?.username || null}
             clientId={clientId}
             questionStats={state.questionStats}
+            seenIds={allSeenIds}
             wrongIds={wrongIds}
             globalDictMap={globalDictMap}
             isWordSaved={isWordSaved}
             onSaveWord={handleSaveWord}
+            onMarkQuestionsSeen={handleMarkQuestionsSeen}
             onRecordRoundResult={handleRecordTutorRound}
             seedReviewBundle={seedTutorReview}
             onConsumedSeedReview={() => setSeedTutorReview(null)}
@@ -855,8 +1052,8 @@ export default function App() {
             targetScore={state.targetScore || 400}
             onChangeTargetScore={handleChangeTargetScore}
             onResetProgress={() => {
-              setState((prev) => ({ ...prev, questionStats: {}, history: [] }));
-              showToast("Riwayat nilai berhasil direset");
+              setState((prev) => ({ ...prev, questionStats: {}, seenIds: [], history: [] }));
+              showToast("Riwayat nilai & putaran soal berhasil direset");
             }}
           />
         )}
@@ -874,6 +1071,7 @@ export default function App() {
       <ProfileModal
         open={profileModalOpen}
         auth={auth}
+        clientId={clientId}
         syncStatus={syncStatus}
         currentState={state}
         doneCount={doneCount}

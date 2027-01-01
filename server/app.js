@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import express from "express";
 import cors from "cors";
 import { loadEnvFile, ROOT_DIR } from "./env.js";
@@ -19,7 +20,14 @@ import {
   resolveSessionUser,
   syncUserState,
   logoutSession,
-  getCachedExplanations
+  getCachedExplanations,
+  saveTestHistoryEntry,
+  listTestHistory,
+  getTestHistoryEntry,
+  deleteTestHistoryEntry,
+  clearTestHistory,
+  migrateGuestHistoryToUser,
+  getOwnerHistoryQuestionIds
 } from "./userStore.js";
 import {
   getAiConfigStatus,
@@ -98,68 +106,121 @@ function hydrateBundle(db, questionRows) {
   return { questions, passages, tracks };
 }
 
+function shuffleArray(items) {
+  const arr = items.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function pickDiverseRows(rows, count) {
+  if (count <= 0 || rows.length === 0) return [];
+  const picked = [];
+  const pickedIds = new Set();
+  const usedTags = new Set();
+
+  // Pass 1: maximize topic/pattern variety strictly within this pool
+  for (const r of rows) {
+    if (picked.length >= count) break;
+    if (!usedTags.has(r.pattern_tag)) {
+      picked.push(r);
+      pickedIds.add(r.id);
+      usedTags.add(r.pattern_tag);
+    }
+  }
+  // Pass 2: fill remaining strictly from the SAME pool
+  for (const r of rows) {
+    if (picked.length >= count) break;
+    if (!pickedIds.has(r.id)) {
+      picked.push(r);
+      pickedIds.add(r.id);
+    }
+  }
+  return picked;
+}
+
 function selectBySection(db, section, count, difficulty, excludeSet) {
   const diffClause = difficulty && difficulty !== "all" ? "AND difficulty = ?" : "";
   const params = difficulty && difficulty !== "all" ? [section, difficulty] : [section];
 
-  const rows = queryAll(
-    db,
-    `SELECT * FROM questions WHERE section = ? ${diffClause} ORDER BY RANDOM() LIMIT 500`,
-    params
+  // Fetch ALL rows for this section/level (never pre-LIMIT before excluding seen!)
+  const allRows = shuffleArray(
+    queryAll(db, `SELECT * FROM questions WHERE section = ? ${diffClause}`, params)
   );
 
-  const unseen = rows.filter((r) => !excludeSet.has(r.id));
-  const seen = rows.filter((r) => excludeSet.has(r.id));
-  const ordered = unseen.concat(seen);
+  const unseen = allRows.filter((r) => !excludeSet.has(r.id));
+  const seen = allRows.filter((r) => excludeSet.has(r.id));
 
-  const picked = [];
-  const usedTags = new Set();
-  for (const r of ordered) {
-    if (picked.length >= count) break;
-    if (!usedTags.has(r.pattern_tag)) {
-      picked.push(r);
-      usedTags.add(r.pattern_tag);
-    }
+  // STRICT ZERO-REPEAT: Exhaust 100% of unseen questions BEFORE ever touching seen!
+  const picked = pickDiverseRows(unseen, count);
+  let cycleReset = false;
+  if (picked.length < count && seen.length > 0) {
+    cycleReset = true;
+    const needed = count - picked.length;
+    const seenPick = pickDiverseRows(seen, needed);
+    picked.push(...seenPick);
   }
-  for (const r of ordered) {
-    if (picked.length >= count) break;
-    if (!picked.includes(r)) picked.push(r);
-  }
-  return picked;
+  return { rows: picked, unseenLeft: Math.max(0, unseen.length - picked.length), totalPool: allRows.length, cycleReset };
 }
 
 function selectReadingGrouped(db, count, difficulty, excludeSet) {
   const diffClause = difficulty && difficulty !== "all" ? "WHERE difficulty = ?" : "";
   const params = difficulty && difficulty !== "all" ? [difficulty] : [];
-  const pRows = queryAll(db, `SELECT id FROM passages ${diffClause} ORDER BY RANDOM() LIMIT 200`, params);
+  const pRows = shuffleArray(queryAll(db, `SELECT id FROM passages ${diffClause}`, params));
 
-  const unseenPassages = [];
-  const seenPassages = [];
+  const fullUnseenGroups = [];
+  const partialUnseenGroups = [];
+  const fullySeenGroups = [];
+  let totalPool = 0;
+  let totalUnseen = 0;
+
   for (const p of pRows) {
     const qs = queryAll(db, "SELECT * FROM questions WHERE passage_id = ? ORDER BY id", [p.id]);
     if (qs.length === 0) continue;
-    const hasUnseen = qs.some((q) => !excludeSet.has(q.id));
-    if (hasUnseen) unseenPassages.push(qs);
-    else seenPassages.push(qs);
+    totalPool += qs.length;
+    const unseenQs = qs.filter((q) => !excludeSet.has(q.id));
+    totalUnseen += unseenQs.length;
+
+    if (unseenQs.length === qs.length) {
+      fullUnseenGroups.push(unseenQs);
+    } else if (unseenQs.length > 0) {
+      // Only take the UNSEEN questions from partially completed passages (zero repeats!)
+      partialUnseenGroups.push(unseenQs);
+    } else {
+      fullySeenGroups.push(qs);
+    }
   }
 
   const picked = [];
-  for (const group of unseenPassages.concat(seenPassages)) {
+  for (const group of fullUnseenGroups.concat(partialUnseenGroups)) {
     if (picked.length >= count) break;
     for (const q of group) {
       if (picked.length < count) picked.push(q);
     }
   }
-  return picked;
+
+  let cycleReset = false;
+  if (picked.length < count && fullySeenGroups.length > 0) {
+    cycleReset = true;
+    for (const group of fullySeenGroups) {
+      if (picked.length >= count) break;
+      for (const q of group) {
+        if (picked.length < count) picked.push(q);
+      }
+    }
+  }
+  return { rows: picked, unseenLeft: Math.max(0, totalUnseen - picked.length), totalPool, cycleReset };
 }
 
 function selectListeningBalanced(db, count, difficulty, excludeSet) {
   const diffClause = difficulty && difficulty !== "all" ? "WHERE difficulty = ?" : "";
   const params = difficulty && difficulty !== "all" ? [difficulty] : [];
-  const tRows = queryAll(db, `SELECT id, part FROM audio_tracks ${diffClause} ORDER BY RANDOM() LIMIT 260`, params);
+  const tRows = queryAll(db, `SELECT id, part FROM audio_tracks ${diffClause}`, params);
 
-  const dialogues = tRows.filter((t) => t.part !== "Part C");
-  const lectures = tRows.filter((t) => t.part === "Part C");
+  const dialogues = shuffleArray(tRows.filter((t) => t.part !== "Part C"));
+  const lectures = shuffleArray(tRows.filter((t) => t.part === "Part C"));
 
   const interleaved = [];
   let di = 0;
@@ -170,23 +231,47 @@ function selectListeningBalanced(db, count, difficulty, excludeSet) {
     if (li < lectures.length) interleaved.push(lectures[li++]);
   }
 
-  const unseenGroups = [];
-  const seenGroups = [];
+  const fullUnseenGroups = [];
+  const partialUnseenGroups = [];
+  const fullySeenGroups = [];
+  let totalPool = 0;
+  let totalUnseen = 0;
+
   for (const t of interleaved) {
     const qs = queryAll(db, "SELECT * FROM questions WHERE track_id = ? ORDER BY id", [t.id]);
     if (qs.length === 0) continue;
-    if (qs.some((q) => !excludeSet.has(q.id))) unseenGroups.push(qs);
-    else seenGroups.push(qs);
+    totalPool += qs.length;
+    const unseenQs = qs.filter((q) => !excludeSet.has(q.id));
+    totalUnseen += unseenQs.length;
+
+    if (unseenQs.length === qs.length) {
+      fullUnseenGroups.push(unseenQs);
+    } else if (unseenQs.length > 0) {
+      partialUnseenGroups.push(unseenQs);
+    } else {
+      fullySeenGroups.push(qs);
+    }
   }
 
   const picked = [];
-  for (const group of unseenGroups.concat(seenGroups)) {
+  for (const group of fullUnseenGroups.concat(partialUnseenGroups)) {
     if (picked.length >= count) break;
     for (const q of group) {
       if (picked.length < count) picked.push(q);
     }
   }
-  return picked;
+
+  let cycleReset = false;
+  if (picked.length < count && fullySeenGroups.length > 0) {
+    cycleReset = true;
+    for (const group of fullySeenGroups) {
+      if (picked.length >= count) break;
+      for (const q of group) {
+        if (picked.length < count) picked.push(q);
+      }
+    }
+  }
+  return { rows: picked, unseenLeft: Math.max(0, totalUnseen - picked.length), totalPool, cycleReset };
 }
 
 // ================= API Routes =================
@@ -267,6 +352,19 @@ async function attachCachedExplanations(bundle) {
   return bundle;
 }
 
+async function resolveHistoryOwnerKey(req) {
+  const token = extractBearerToken(req);
+  if (token) {
+    const resolved = await resolveSessionUser(token);
+    if (resolved?.user?.id) return `user:${resolved.user.id}`;
+  }
+  const cid = String(req.body?.clientId || req.query?.clientId || "").trim().slice(0, 64);
+  if (cid && /^[a-zA-Z0-9._-]{4,64}$/.test(cid)) {
+    return `guest:${cid}`;
+  }
+  return null;
+}
+
 app.post("/api/quiz", async (req, res) => {
   try {
     const db = await getDb();
@@ -278,15 +376,35 @@ app.post("/api/quiz", async (req, res) => {
       includeIds = []
     } = req.body || {};
 
-    const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds : []);
+    const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds.map((x) => String(x)) : []);
+
+    // Also pull previously tested question IDs from Turso history so cross-session / cross-device repeats never happen!
+    if (topic !== "wrong") {
+      try {
+        const ownerKey = await resolveHistoryOwnerKey(req);
+        if (ownerKey) {
+          const histIds = await getOwnerHistoryQuestionIds(ownerKey);
+          for (const id of histIds) excludeSet.add(id);
+        }
+      } catch {
+        // Non-fatal fallback to client excludeIds
+      }
+    }
+
     const wanted = Math.max(1, Math.min(140, Number(count) || 5));
     let selectedRows = [];
+    let cycleReset = false;
+
+    const collect = (resObj) => {
+      if (resObj.cycleReset) cycleReset = true;
+      return resObj.rows;
+    };
 
     if (topic === "wrong") {
       const ids = Array.isArray(includeIds) ? includeIds.slice(0, 140) : [];
       if (ids.length > 0) {
         const ph = ids.map(() => "?").join(",");
-        selectedRows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
+        selectedRows = shuffleArray(queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids));
       }
     } else if (topic === "tryout") {
       // Real USEPT full exam: exact 50 Listening + 40 Structure & Written (20+20) + 50 Reading = 140
@@ -307,16 +425,16 @@ app.post("/api/quiz", async (req, res) => {
         nRead = Math.max(3, wanted - nListen - nStruct - nWritten);
       }
 
-      const lRows = selectListeningBalanced(db, nListen, difficulty, excludeSet);
-      const sRows = selectBySection(db, "structure", nStruct, difficulty, excludeSet);
-      const wRows = selectBySection(db, "written", nWritten, difficulty, excludeSet);
-      const rRows = selectReadingGrouped(db, nRead, difficulty, excludeSet);
+      const lRows = collect(selectListeningBalanced(db, nListen, difficulty, excludeSet));
+      const sRows = collect(selectBySection(db, "structure", nStruct, difficulty, excludeSet));
+      const wRows = collect(selectBySection(db, "written", nWritten, difficulty, excludeSet));
+      const rRows = collect(selectReadingGrouped(db, nRead, difficulty, excludeSet));
       selectedRows = [...lRows, ...sRows, ...wRows, ...rRows];
     } else if (topic === "mixed") {
       if (wanted <= 5) {
-        const sRows = selectBySection(db, "structure", 2, difficulty, excludeSet);
-        const wRows = selectBySection(db, "written", 2, difficulty, excludeSet);
-        const lRows = selectListeningBalanced(db, 1, difficulty, excludeSet);
+        const sRows = collect(selectBySection(db, "structure", 2, difficulty, excludeSet));
+        const wRows = collect(selectBySection(db, "written", 2, difficulty, excludeSet));
+        const lRows = collect(selectListeningBalanced(db, 1, difficulty, excludeSet));
         selectedRows = [...sRows, ...wRows, ...lRows];
       } else {
         const nStruct = Math.max(2, Math.round(wanted * 0.28));
@@ -324,22 +442,32 @@ app.post("/api/quiz", async (req, res) => {
         const nListen = Math.max(2, Math.round(wanted * 0.22));
         const nRead = Math.max(2, wanted - nStruct - nWritten - nListen);
 
-        const sRows = selectBySection(db, "structure", nStruct, difficulty, excludeSet);
-        const wRows = selectBySection(db, "written", nWritten, difficulty, excludeSet);
-        const lRows = selectListeningBalanced(db, nListen, difficulty, excludeSet);
-        const rRows = selectReadingGrouped(db, nRead, difficulty, excludeSet);
+        const sRows = collect(selectBySection(db, "structure", nStruct, difficulty, excludeSet));
+        const wRows = collect(selectBySection(db, "written", nWritten, difficulty, excludeSet));
+        const lRows = collect(selectListeningBalanced(db, nListen, difficulty, excludeSet));
+        const rRows = collect(selectReadingGrouped(db, nRead, difficulty, excludeSet));
         selectedRows = [...sRows, ...wRows, ...lRows, ...rRows];
       }
     } else if (topic === "reading") {
-      selectedRows = selectReadingGrouped(db, wanted, difficulty, excludeSet);
+      selectedRows = collect(selectReadingGrouped(db, wanted, difficulty, excludeSet));
     } else if (topic === "listening") {
-      selectedRows = selectListeningBalanced(db, wanted, difficulty, excludeSet);
+      selectedRows = collect(selectListeningBalanced(db, wanted, difficulty, excludeSet));
     } else if (topic === "structure" || topic === "written") {
-      selectedRows = selectBySection(db, topic, wanted, difficulty, excludeSet);
+      selectedRows = collect(selectBySection(db, topic, wanted, difficulty, excludeSet));
     }
 
-    const bundle = await attachCachedExplanations(hydrateBundle(db, selectedRows));
-    res.json(bundle);
+    // Final duplicate-ID safeguard within the same test bundle
+    const uniqueRows = [];
+    const seenInBundle = new Set();
+    for (const r of selectedRows) {
+      if (!seenInBundle.has(r.id)) {
+        seenInBundle.add(r.id);
+        uniqueRows.push(r);
+      }
+    }
+
+    const bundle = await attachCachedExplanations(hydrateBundle(db, uniqueRows));
+    res.json({ ...bundle, cycleReset });
   } catch (err) {
     sendServerError(res, "quiz", err);
   }
@@ -378,9 +506,12 @@ function extractBearerToken(req) {
 // ================= User Profile Auth & Sync Routes =================
 app.post("/api/auth/register", noStore, async (req, res) => {
   try {
-    const { username, pin, initialState } = req.body || {};
+    const { username, pin, initialState, clientId } = req.body || {};
     const result = await registerUser({ username, pin, initialState });
     if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
+    if (clientId && result.data?.user?.id) {
+      await migrateGuestHistoryToUser(clientId, result.data.user.id).catch(() => {});
+    }
     res.status(result.status).json({ ok: true, ...result.data });
   } catch (err) {
     sendServerError(res, "auth-register", err);
@@ -389,12 +520,113 @@ app.post("/api/auth/register", noStore, async (req, res) => {
 
 app.post("/api/auth/login", noStore, async (req, res) => {
   try {
-    const { username, pin } = req.body || {};
+    const { username, pin, clientId } = req.body || {};
     const result = await loginUser({ username, pin, clientIp: extractClientIp(req) });
     if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
+    if (clientId && result.data?.user?.id) {
+      await migrateGuestHistoryToUser(clientId, result.data.user.id).catch(() => {});
+    }
     res.status(result.status).json({ ok: true, ...result.data });
   } catch (err) {
     sendServerError(res, "auth-login", err);
+  }
+});
+
+// ================= Persistent Test History Routes (Turso / SQLite) =================
+app.get("/api/history", noStore, async (req, res) => {
+  try {
+    const ownerKey = await resolveHistoryOwnerKey(req);
+    if (!ownerKey) return res.json({ ok: true, items: [] });
+    const items = await listTestHistory(ownerKey, 100);
+    res.json({ ok: true, items });
+  } catch (err) {
+    sendServerError(res, "history-list", err);
+  }
+});
+
+app.post("/api/history", noStore, async (req, res) => {
+  try {
+    const ownerKey = await resolveHistoryOwnerKey(req);
+    if (!ownerKey) {
+      return res.status(400).json({ ok: false, error: "Identitas perangkat/akun diperlukan." });
+    }
+    const item = await saveTestHistoryEntry(ownerKey, req.body || {});
+    res.status(201).json({ ok: true, item });
+  } catch (err) {
+    sendServerError(res, "history-save", err);
+  }
+});
+
+app.get("/api/history/:id", noStore, async (req, res) => {
+  try {
+    const ownerKey = await resolveHistoryOwnerKey(req);
+    if (!ownerKey) {
+      return res.status(401).json({ ok: false, error: "Identitas perangkat/akun diperlukan." });
+    }
+    const entry = await getTestHistoryEntry(ownerKey, req.params.id);
+    if (!entry) {
+      return res.status(404).json({ ok: false, error: "Riwayat tes tidak ditemukan." });
+    }
+
+    const db = await getDb();
+    const ids = entry.questionIds || [];
+    let orderedRows = [];
+    if (ids.length > 0) {
+      const ph = ids.map(() => "?").join(",");
+      const rows = queryAll(db, `SELECT * FROM questions WHERE id IN (${ph})`, ids);
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      orderedRows = ids.map((id) => byId.get(id)).filter(Boolean);
+    }
+
+    const bundle = await attachCachedExplanations(hydrateBundle(db, orderedRows));
+    res.json({
+      ok: true,
+      evaluation: {
+        historyId: entry.id,
+        label: entry.label,
+        topic: entry.topic,
+        studyMode: entry.studyMode,
+        difficulty: entry.difficulty,
+        questions: bundle.questions,
+        passages: bundle.passages,
+        tracks: bundle.tracks,
+        answers: entry.answers || {},
+        correctCount: entry.correct,
+        estScore: entry.estScore,
+        sectionBreakdown: entry.sectionBreakdown || null,
+        durationSec: entry.durationSec || 0,
+        bestStreak: entry.bestStreak || 0,
+        createdAt: entry.createdAt
+      }
+    });
+  } catch (err) {
+    sendServerError(res, "history-detail", err);
+  }
+});
+
+app.delete("/api/history/:id", noStore, async (req, res) => {
+  try {
+    const ownerKey = await resolveHistoryOwnerKey(req);
+    if (!ownerKey) {
+      return res.status(401).json({ ok: false, error: "Identitas perangkat/akun diperlukan." });
+    }
+    await deleteTestHistoryEntry(ownerKey, req.params.id);
+    res.json({ ok: true });
+  } catch (err) {
+    sendServerError(res, "history-delete", err);
+  }
+});
+
+app.delete("/api/history", noStore, async (req, res) => {
+  try {
+    const ownerKey = await resolveHistoryOwnerKey(req);
+    if (!ownerKey) {
+      return res.status(401).json({ ok: false, error: "Identitas perangkat/akun diperlukan." });
+    }
+    await clearTestHistory(ownerKey);
+    res.json({ ok: true });
+  } catch (err) {
+    sendServerError(res, "history-clear", err);
   }
 });
 

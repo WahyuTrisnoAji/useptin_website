@@ -51,11 +51,23 @@ export async function fetchDictionary() {
   }
 }
 
-export async function fetchQuizBundle({ topic, count, difficulty = "all", excludeIds = [], includeIds = [], stats = {} }) {
+export async function fetchQuizBundle({
+  topic,
+  count,
+  difficulty = "all",
+  excludeIds = [],
+  includeIds = [],
+  stats = {},
+  token = null,
+  clientId = null
+}) {
   try {
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
     const data = await apiJson("/api/quiz", {
       method: "POST",
-      body: JSON.stringify({ topic, count, difficulty, excludeIds, includeIds })
+      headers,
+      body: JSON.stringify({ topic, count, difficulty, excludeIds, includeIds, clientId })
     });
     if (Array.isArray(data.questions)) {
       return data;
@@ -71,7 +83,7 @@ export async function fetchQuizBundle({ topic, count, difficulty = "all", exclud
     stats,
     preferUnseen: true
   });
-  return { questions, tracks: FALLBACK_TRACKS, passages: FALLBACK_PASSAGES };
+  return { questions, tracks: FALLBACK_TRACKS, passages: FALLBACK_PASSAGES, cycleReset: false };
 }
 
 export async function fetchQuestionsByIds(ids) {
@@ -121,17 +133,17 @@ async function authJson(url, options = {}) {
   return data;
 }
 
-export async function registerProfile({ username, pin, initialState }) {
+export async function registerProfile({ username, pin, initialState, clientId }) {
   return authJson("/api/auth/register", {
     method: "POST",
-    body: JSON.stringify({ username, pin, initialState })
+    body: JSON.stringify({ username, pin, initialState, clientId })
   });
 }
 
-export async function loginProfile({ username, pin }) {
+export async function loginProfile({ username, pin, clientId }) {
   return authJson("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, pin })
+    body: JSON.stringify({ username, pin, clientId })
   });
 }
 
@@ -178,6 +190,23 @@ export async function fetchAiStatus({ token, clientId } = {}) {
   }
 }
 
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, { ...options, signal: controller?.signal });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      const te = new Error("Waktu tunggu server habis. Coba ulangi sebentar ya.");
+      te.status = 504;
+      throw te;
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function sendAiTutorMessage({
   token,
   clientId,
@@ -188,11 +217,15 @@ export async function sendAiTutorMessage({
 }) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch("/api/ai/chat", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ clientId, message, history, questionContext, roundContext })
-  });
+  const res = await fetchWithTimeout(
+    "/api/ai/chat",
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ clientId, message, history, questionContext, roundContext })
+    },
+    25000
+  );
   let data = {};
   try {
     data = await res.json();
@@ -211,11 +244,15 @@ export async function sendAiTutorMessage({
 export async function requestAiRoundEvaluation({ token, clientId, items = [], label = "Latihan" }) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch("/api/ai/evaluate-round", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ clientId, items, label })
-  });
+  const res = await fetchWithTimeout(
+    "/api/ai/evaluate-round",
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ clientId, items, label })
+    },
+    28000
+  );
   let data = {};
   try {
     data = await res.json();
@@ -242,19 +279,15 @@ export async function requestQuestionExplanation({ token, clientId, questionId }
 
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
-  let res;
-  try {
-    res = await fetch("/api/ai/explain-question", {
+  const res = await fetchWithTimeout(
+    "/api/ai/explain-question",
+    {
       method: "POST",
       headers,
-      signal: controller?.signal,
       body: JSON.stringify({ clientId, questionId: id })
-    });
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+    },
+    15000
+  );
   let data = {};
   try {
     data = await res.json();
@@ -268,4 +301,79 @@ export async function requestQuestionExplanation({ token, clientId, questionId }
   }
   clientExplainCache.set(id, data.aiExplain);
   return data;
+}
+
+// ================= Persistent Test History API (Turso / SQLite) =================
+function buildOwnerHeaders(token) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+export async function fetchTestHistory({ token, clientId } = {}) {
+  try {
+    const qs = clientId ? `?clientId=${encodeURIComponent(clientId)}` : "";
+    const res = await fetch(`/api/history${qs}`, {
+      method: "GET",
+      headers: buildOwnerHeaders(token)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function saveTestHistory({ token, clientId, entry } = {}) {
+  try {
+    const res = await fetch("/api/history", {
+      method: "POST",
+      headers: buildOwnerHeaders(token),
+      body: JSON.stringify({ ...entry, clientId })
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.item || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchTestHistoryDetail({ token, clientId, historyId } = {}) {
+  const qs = clientId ? `?clientId=${encodeURIComponent(clientId)}` : "";
+  const res = await fetch(`/api/history/${encodeURIComponent(historyId)}${qs}`, {
+    method: "GET",
+    headers: buildOwnerHeaders(token)
+  });
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  if (!res.ok || !data?.evaluation) {
+    throw new Error(data.error || "Gagal memuat detail riwayat tes.");
+  }
+  return data.evaluation;
+}
+
+export async function deleteTestHistoryItem({ token, clientId, historyId } = {}) {
+  const qs = clientId ? `?clientId=${encodeURIComponent(clientId)}` : "";
+  const res = await fetch(`/api/history/${encodeURIComponent(historyId)}${qs}`, {
+    method: "DELETE",
+    headers: buildOwnerHeaders(token)
+  });
+  if (!res.ok) throw new Error("Gagal menghapus riwayat tes.");
+  return true;
+}
+
+export async function clearAllTestHistory({ token, clientId } = {}) {
+  const qs = clientId ? `?clientId=${encodeURIComponent(clientId)}` : "";
+  const res = await fetch(`/api/history${qs}`, {
+    method: "DELETE",
+    headers: buildOwnerHeaders(token)
+  });
+  if (!res.ok) throw new Error("Gagal menghapus semua riwayat tes.");
+  return true;
 }

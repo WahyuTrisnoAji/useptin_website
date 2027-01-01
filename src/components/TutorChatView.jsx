@@ -20,6 +20,7 @@ import {
 import { sectionLabel } from "../lib/quizBuilder.js";
 import { buildQuestionBreakdown } from "../lib/questionBreakdown.js";
 import { stopSpeaking } from "../lib/speech.js";
+import { loadTutorChat, saveTutorChat } from "../lib/storage.js";
 import RichText from "./RichText.jsx";
 import AudioBar from "./AudioBar.jsx";
 import TutorMarkdown from "./TutorMarkdown.jsx";
@@ -430,36 +431,53 @@ function RoundMessageCard({
   );
 }
 
+const WELCOME_MESSAGE = {
+  id: "welcome",
+  kind: "assistant",
+  text:
+    "Halo! Di sini kamu bisa belajar persis seperti ngobrol di chat AI — tapi pakai **2.964 soal asli USEPT** (lengkap dengan bacaan & audio Listening), dan semua progresmu tetap tersimpan.\n\nPilih topik cepat di bawah atau langsung ketik permintaanmu (misalnya **`5 soal structure`** atau **`5 soal reading susah`**)."
+};
+
 export default function TutorChatView({
   isActive = true,
   meta,
   authToken,
+  authUsername = null,
   clientId,
   questionStats,
+  seenIds = [],
   wrongIds,
   globalDictMap,
   isWordSaved,
   onSaveWord,
+  onMarkQuestionsSeen,
   onRecordRoundResult,
   seedReviewBundle = null,
   onConsumedSeedReview
 }) {
   const [difficulty, setDifficulty] = useState("all");
   const [aiStatus, setAiStatus] = useState(null);
-  const [messages, setMessages] = useState([
-    {
-      id: "welcome",
-      kind: "assistant",
-      text:
-        "Halo! Di sini kamu bisa belajar persis seperti ngobrol di chat AI — tapi pakai **2.964 soal asli USEPT** (lengkap dengan bacaan & audio Listening), dan semua progresmu tetap tersimpan.\n\nPilih topik cepat di bawah atau langsung ketik permintaanmu (misalnya **`5 soal structure`** atau **`5 soal reading susah`**)."
-    }
-  ]);
+  const [messages, setMessages] = useState(() => loadTutorChat(authUsername) || [WELCOME_MESSAGE]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [lastConfig, setLastConfig] = useState({ topic: "mixed", count: 5 });
   const endRef = useRef(null);
+  const prevUserRef = useRef(authUsername);
 
   useEffect(() => () => stopSpeaking(), []);
+
+  // Reload saved chat thread if user logs in / switches account
+  useEffect(() => {
+    if (prevUserRef.current !== authUsername) {
+      prevUserRef.current = authUsername;
+      setMessages(loadTutorChat(authUsername) || [WELCOME_MESSAGE]);
+    }
+  }, [authUsername]);
+
+  // Persist Tutor Chat thread automatically so closing/reopening browser keeps discussions & rounds!
+  useEffect(() => {
+    saveTutorChat(messages, authUsername);
+  }, [messages, authUsername]);
 
   useEffect(() => {
     let alive = true;
@@ -530,14 +548,16 @@ export default function TutorChatView({
 
     setBusy(true);
     try {
-      const excludeIds = Object.keys(questionStats || {});
+      const excludeIds = [...new Set([...Object.keys(questionStats || {}), ...(seenIds || [])])];
       const bundle = await fetchQuizBundle({
         topic,
         count,
         difficulty: useDiff,
         excludeIds,
         includeIds: topic === "wrong" ? wrongIds : [],
-        stats: questionStats || {}
+        stats: questionStats || {},
+        token: authToken,
+        clientId
       });
 
       if (!bundle.questions || bundle.questions.length === 0) {
@@ -555,6 +575,13 @@ export default function TutorChatView({
         return;
       }
 
+      if (topic !== "wrong") {
+        onMarkQuestionsSeen?.(
+          bundle.questions.map((q) => q.id),
+          Boolean(bundle.cycleReset)
+        );
+      }
+
       setLastConfig({ topic: topic === "wrong" ? "mixed" : topic, count: bundle.questions.length });
       setMessages((prev) => [
         ...prev,
@@ -562,6 +589,8 @@ export default function TutorChatView({
           id: `round_${Date.now()}`,
           kind: "round",
           label: roundLabel,
+          topic,
+          difficulty: useDiff,
           questions: bundle.questions,
           passages: bundle.passages || {},
           tracks: bundle.tracks || {},
@@ -646,11 +675,13 @@ export default function TutorChatView({
 
     setMessages((prev) => prev.map((m) => (m.id === roundId ? finalizedRound : m)));
 
-    // Record real stats & history into user profile + Turso sync!
+    // Record real stats & persistent DB test history immediately!
     onRecordRoundResult?.({
       questions: finalizedRound.questions,
       answers: finalAnswers,
-      label: `Tutor Chat · ${finalizedRound.label}`
+      label: `Tutor Chat · ${finalizedRound.label}`,
+      topic: finalizedRound.topic || lastConfig.topic || "mixed",
+      difficulty: finalizedRound.difficulty || difficulty
     });
 
     await runEvaluationForRound(finalizedRound);
@@ -745,14 +776,16 @@ export default function TutorChatView({
 
   function handleResetChat() {
     stopSpeaking();
-    setMessages([
+    const fresh = [
       {
         id: "welcome",
         kind: "assistant",
         text:
           "Obrolan baru siap! Pilih topik 5 soal di bawah atau ketik langsung permintaanmu (mis. **`5 soal structure`** atau **`5 soal reading`**)."
       }
-    ]);
+    ];
+    setMessages(fresh);
+    saveTutorChat(fresh, authUsername);
   }
 
   return (

@@ -9,7 +9,10 @@ import {
   Clock,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles
+  Sparkles,
+  Trash2,
+  ClipboardCheck,
+  Loader2
 } from "lucide-react";
 import { computeTargetPlan } from "../lib/scoring.js";
 import HeroStickerDeck from "./HeroStickerDeck.jsx";
@@ -91,13 +94,42 @@ function SegmentedControl({ layoutId, options, value, onChange, suffix }) {
   );
 }
 
+function formatHistoryDate(isoOrStr) {
+  if (!isoOrStr) return "";
+  const d = new Date(isoOrStr);
+  if (Number.isNaN(d.getTime())) return String(isoOrStr);
+  return d.toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function formatDurationShort(sec) {
+  const s = Number(sec) || 0;
+  if (s <= 0) return "";
+  if (s < 60) return `${s} dtk`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} mnt`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return remM > 0 ? `${h} j ${remM} mnt` : `${h} jam`;
+}
+
 export default function PracticeHome({
   meta,
   doneCount,
+  uniqueSeenCount = 0,
   estScore,
   targetScore,
   wrongCount,
   history,
+  dbHistory = [],
+  openingHistoryId = null,
+  onOpenHistory,
+  onDeleteHistory,
+  onClearHistory,
   loadingQuiz,
   onOpenTargetModal,
   onOpenTutorChat,
@@ -106,8 +138,11 @@ export default function PracticeHome({
   const [studyMode, setStudyMode] = useState("learn");
   const [count, setCount] = useState("5");
   const [difficulty, setDifficulty] = useState("all");
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const plan = computeTargetPlan(targetScore);
   const totalQuestions = meta?.totalQuestions || 0;
+  const seenTotal = Math.max(doneCount, uniqueSeenCount);
 
   function launch(topicId, overrideMode, overrideCount) {
     if (loadingQuiz) return;
@@ -130,14 +165,17 @@ export default function PracticeHome({
             </h1>
 
             <p className="mt-3.5 max-w-lg text-[15px] leading-[1.7] text-[var(--ink-muted)]">
-              {doneCount > 0 ? (
+              {seenTotal > 0 ? (
                 <>
                   Sudah kerjain{" "}
-                  <strong className="font-semibold text-[var(--ink)]">{doneCount} soal</strong> dari{" "}
+                  <strong className="font-semibold text-[var(--ink)]">
+                    {seenTotal.toLocaleString("id-ID")} soal unik
+                  </strong>{" "}
+                  dari{" "}
                   <strong className="font-semibold text-[var(--ink)]">
                     {totalQuestions.toLocaleString("id-ID")}
                   </strong>{" "}
-                  soal standar tes universitas
+                  soal (tidak diulang sampai habis semua)
                   {estScore ? (
                     <>
                       {" "}— perkiraan skor{" "}
@@ -385,31 +423,172 @@ export default function PracticeHome({
         </div>
       </section>
 
-      {/* ================= RECENT SESSIONS (Clean coss hairline list) ================= */}
-      {history.length > 0 && (
-        <section className="coss-card rounded-2xl px-5 py-4">
-          <div className="mb-2 text-xs font-semibold text-[var(--ink-faint)]">Latihan terakhir</div>
-          <div className="divide-y divide-[var(--border)]">
-            {history
-              .slice()
-              .reverse()
-              .slice(0, 4)
-              .map((h, i) => (
-                <div key={i} className="flex items-center justify-between py-2.5 text-[13px]">
-                  <span className="text-[var(--ink-muted)]">
-                    <strong className="font-semibold text-[var(--ink)]">{h.label}</strong>
-                    <span className="mx-1.5 text-[var(--border-strong)]">·</span>
-                    <span>{h.date}</span>
-                  </span>
-                  <span className="font-semibold tabular-nums text-[var(--ink)]">
-                    {h.correct}/{h.total}
-                    {h.estScore ? (
-                      <span className="ml-1.5 text-[var(--brand)]">~{h.estScore}</span>
-                    ) : null}
-                  </span>
-                </div>
-              ))}
+      {/* ================= PERSISTENT TEST HISTORY (Database-backed, Reopenable + Delete) ================= */}
+      {(dbHistory.length > 0 || history.length > 0) && (
+        <section className="coss-card rounded-2xl p-5 sm:p-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display m-0 text-base font-bold tracking-tight text-[var(--ink)]">
+                Riwayat Tes &amp; Evaluasi
+              </h2>
+              <p className="mt-0.5 mb-0 text-xs text-[var(--ink-faint)]">
+                {dbHistory.length > 0
+                  ? `${dbHistory.length} sesi tersimpan di database — klik sesi mana saja untuk buka ulang pembahasan`
+                  : "Ringkasan latihan sebelumnya"}
+              </p>
+            </div>
+
+            {dbHistory.length > 0 && onClearHistory && (
+              <div className="flex items-center gap-2 text-xs">
+                {confirmClearAll ? (
+                  <>
+                    <span className="text-[var(--ink-muted)]">Hapus semua riwayat?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmClearAll(false);
+                        onClearHistory();
+                      }}
+                      className="rounded-lg bg-[var(--err)] px-2.5 py-1 font-semibold text-white hover:opacity-90 cursor-pointer"
+                    >
+                      Ya, hapus
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(false)}
+                      className="rounded-lg border border-[var(--border)] px-2.5 py-1 font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(true)}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold text-[var(--ink-faint)] hover:bg-[var(--err-soft)] hover:text-[var(--err)] transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus semua</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
+
+          {dbHistory.length > 0 ? (
+            <>
+              <div className="divide-y divide-[var(--border)]">
+                {(showAllHistory ? dbHistory : dbHistory.slice(0, 6)).map((h) => {
+                  const pct = Math.round(((h.correct || 0) / Math.max(1, h.total || 1)) * 100);
+                  const isOpening = openingHistoryId === h.id;
+                  const durStr = formatDurationShort(h.durationSec);
+                  return (
+                    <div
+                      key={h.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-1 last:pb-1"
+                    >
+                      <button
+                        type="button"
+                        disabled={Boolean(openingHistoryId)}
+                        onClick={() => onOpenHistory?.(h.id)}
+                        className="group flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60 cursor-pointer"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg-soft)] text-[var(--ink-muted)] group-hover:border-[var(--brand-border)] group-hover:bg-[var(--brand-soft)] group-hover:text-[var(--brand)] transition-colors">
+                          {isOpening ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-[var(--brand)]" />
+                          ) : (
+                            <ClipboardCheck className="h-4 w-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate text-[13.5px] font-semibold text-[var(--ink)] group-hover:text-[var(--brand)] transition-colors">
+                            {h.label}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--ink-faint)]">
+                            <span>{formatHistoryDate(h.createdAt)}</span>
+                            {durStr && (
+                              <>
+                                <span>·</span>
+                                <span>{durStr}</span>
+                              </>
+                            )}
+                            <span>·</span>
+                            <span className="font-semibold tabular-nums text-[var(--ink-muted)]">
+                              {h.correct}/{h.total} ({pct}%)
+                            </span>
+                            {h.estScore ? (
+                              <span className="rounded-md bg-[var(--brand-soft)] px-1.5 py-0.2 font-semibold tabular-nums text-[var(--brand)]">
+                                USEPT ~{h.estScore}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(openingHistoryId)}
+                          onClick={() => onOpenHistory?.(h.id)}
+                          className="coss-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[var(--brand)] disabled:opacity-50 cursor-pointer"
+                        >
+                          <span>{isOpening ? "Memuat..." : "Evaluasi"}</span>
+                          {!isOpening && <ArrowRight className="h-3 w-3" />}
+                        </button>
+                        {onDeleteHistory && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteHistory(h.id)}
+                            title="Hapus riwayat tes ini"
+                            aria-label={`Hapus riwayat ${h.label}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-[var(--ink-faint)] hover:border-[var(--err-border)] hover:bg-[var(--err-soft)] hover:text-[var(--err)] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {dbHistory.length > 6 && (
+                <div className="mt-3 border-t border-[var(--border)] pt-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllHistory((v) => !v)}
+                    className="text-xs font-semibold text-[var(--brand)] hover:underline cursor-pointer"
+                  >
+                    {showAllHistory
+                      ? "Tampilkan lebih sedikit"
+                      : `Lihat semua ${dbHistory.length} riwayat tes`}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="divide-y divide-[var(--border)]">
+              {history
+                .slice()
+                .reverse()
+                .slice(0, 6)
+                .map((h, i) => (
+                  <div key={i} className="flex items-center justify-between py-2.5 text-[13px]">
+                    <span className="text-[var(--ink-muted)]">
+                      <strong className="font-semibold text-[var(--ink)]">{h.label}</strong>
+                      <span className="mx-1.5 text-[var(--border-strong)]">·</span>
+                      <span>{h.date}</span>
+                    </span>
+                    <span className="font-semibold tabular-nums text-[var(--ink)]">
+                      {h.correct}/{h.total}
+                      {h.estScore ? (
+                        <span className="ml-1.5 text-[var(--brand)]">~{h.estScore}</span>
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          )}
         </section>
       )}
     </div>
