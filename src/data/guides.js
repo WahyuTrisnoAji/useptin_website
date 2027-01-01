@@ -85,19 +85,39 @@ export const QUICK_NOTES = [
     example: "The exam results are announced ✓  |  The new rules were explained ✓"
   },
   {
-    title: "Saran / Penting + that + orang → kata kerja polos",
-    body: "Setelah essential, crucial, important, suggest, atau recommend yang diikuti 'that + orang', kata kerjanya selalu polos (tanpa -s dan tanpa to).",
-    example: "It is crucial that every student submit... ✓"
+    title: "Saran / Penting + that + orang → kata kerja polos (Subjunctive)",
+    body: "Setelah essential, crucial, imperative, important, suggest, recommend, insist, atau require yang diikuti 'that + subjek', kata kerjanya SELALU polos (V1 tanpa -s dan tanpa to), atau 'be + V3' untuk kalimat pasif.",
+    example: "It is imperative that every student read... ✓  |  requested that the report be revised ✓"
+  },
+  {
+    title: "Frasa Penyela & The number of vs A number of",
+    body: "Tutup dulu frasa penyela di antara koma (along with, together with, as well as, in addition to) — fokus ke subjek intinya saja. Ingat juga: 'The number of' = tunggal (is/has), 'A number of' = jamak (are/have).",
+    example: "The report, together with the documents, was submitted ✓  |  A number of factors influence... ✓"
   },
   {
     title: "Because vs Because of · Although vs Despite",
-    body: "Ada kata kerja di belakangnya (kalimat lengkap)? Pakai because / although. Hanya benda tanpa kata kerja? Pakai because of / despite.",
-    example: "because of the heavy fog ✓  |  because the fog was heavy ✓"
+    body: "Ada kata kerja di belakangnya (kalimat lengkap)? Pakai because / although. Hanya benda atau V-ing tanpa kalimat utuh? Pakai because of / despite.",
+    example: "Despite having insufficient time, they finished ✓  |  Although they had little time... ✓"
   },
   {
-    title: "Never / Rarely di awal kalimat → dibalik",
-    body: "Jika kata pertama kalimat adalah Never, Rarely, atau Seldom, kata bantu (have / did / do) pindah ke depan orangnya.",
-    example: "Rarely have scientists witnessed... ✓"
+    title: "Inversion: Never / Only after / Hardly / So + sifat di awal → dibalik",
+    body: "Jika kalimat dibuka kata pembatas/negatif (Only after, Not until, Hardly, No sooner, Rarely, So difficult...), kata bantu (did / had / have / was) pindah ke depan subjek. Setelah 'did', kata kerja wajib kembali ke V1 polos.",
+    example: "Only after the test did the team identify... ✓  |  Hardly had it started when... ✓  |  So difficult was the question that... ✓"
+  },
+  {
+    title: "Pertanyaan Tidak Langsung (Indirect Question) — JANGAN dibalik",
+    body: "Saat kata tanya (where, why, what, whether) berada di tengah kalimat pernyataan, susunannya normal Subject + Verb — jangan dibalik seperti kalimat tanya langsung.",
+    example: "She asked where the laboratory was ✓  (bukan 'where was the laboratory' ✗)"
+  },
+  {
+    title: "Conditional Type 1–3, Wish, & Frasa Pembuka (Having + V3)",
+    body: "Pasangan Conditional 3 selalu 'If + had + V3 → would have (+ been) + V3'. Untuk frasa pembuka (Having completed..., Walking into...), kata tepat setelah koma WAJIB pelaku yang masuk akal melakukan aksi itu.",
+    example: "Having completed the observations, the students entered... ✓  (bukan 'the data were entered' ✗)"
+  },
+  {
+    title: "Pola Khusus V-ing & Perbandingan (that vs those · many of which)",
+    body: "Catat pola wajib V-ing: prevent + objek + from + V-ing, look forward to + V-ing, be used to + V-ing. Di perbandingan, 'that' menggantikan benda tunggal dan 'those' untuk jamak. Setelah 'of', pakai whom (orang) dan which (benda).",
+    example: "more reliable than that employed earlier ✓  |  The samples, many of which were collected... ✓"
   },
   {
     title: "Koma + which · whose + benda · one of the + jamak",
@@ -142,4 +162,38 @@ export const ECFSAW_UNITS = [
     topics: "Process Paragraph, Comparison & Contrast, Problem & Solution, Opinion Essays",
     useptLink: "Reading (Inference, Organization) & Structure (kata penghubung: however, nevertheless, therefore)"
   }
+];
+
+export const FORMULA_CHEATSHEET = [
+  { topic: "Subject-Verb Agreement (SVA)", rule: "Subjek tunggal → V1+s / is / was / has; subjek jamak → V1 / are / were / have. Abaikan frasa penyela di antara koma (together with, along with, as well as)." },
+  { topic: "The number of vs A number of", rule: "The number of + jamak → verb tunggal (has/is); A number of + jamak → verb jamak (have/are)." },
+  { topic: "Neither ... nor / Either ... or", rule: "Kata kerja selalu mengikuti subjek yang paling dekat dengan kata kerja." },
+  { topic: "One of the + jamak + who/that", rule: "Verb di dalam klausa 'who/that' jamak (ikut benda jamaknya), sedangkan verb utama kalimat tetap tunggal (ikut 'One')." },
+  { topic: "Indirect Question (Noun Clause)", rule: "Kata tanya / whether di tengah kalimat → wajib Subject + Verb (jangan dibalik)." },
+  { topic: "Adjective Clause & Koma", rule: "Orang subjek = who; orang objek = whom; kepemilikan = whose; benda = which. Setelah koma (,) dilarang pakai 'that'. Setelah 'many of' → whom (orang) / which (benda)." },
+  { topic: "Although vs Despite · Because vs Because of", rule: "Although / Because + Subject + Verb; Despite / Because of + Noun atau V-ing." },
+  { topic: "Parallelism (Setara)", rule: "Unsur yang disambung and, or, both...and, not only...but also wajib seragam bentuknya (misal V-ing semua)." },
+  { topic: "Comparison & that / those", rule: "The + lebih..., the + lebih...; gunakan 'that' untuk menggantikan benda tunggal dan 'those' untuk benda jamak agar tidak diulang." },
+  { topic: "Inversion (Pembalikan)", rule: "Only after / Not until / Rarely / Under no circumstances di awal → auxiliary + S + V1. Hardly had + S + V3 + when; No sooner had + S + V3 + than; So + Adj + be + S + that." },
+  { topic: "Subjunctive (Aktif & Pasif)", rule: "Recommend / insist / require / essential / imperative + that + S + V1 polos (pasif: that + S + be + V3)." },
+  { topic: "Conditional Type 1, 2, 3", rule: "T1: If + V1 → will V1; T2: If + V2/were → would V1; T3: If + had V3 → would have (+ been) V3. Bisa dibalik tanpa If: Had + S + V3..." },
+  { topic: "Wish, As if, & Lest", rule: "Wish sekarang → past (were/V2); penyesalan lampau → had + V3. Lest ('supaya tidak') → diikuti V1 polos / be." },
+  { topic: "Gerund (V-ing) Khusus", rule: "Setelah preposisi wajib V-ing: prevent + obj + from + V-ing, look forward to + V-ing, be used to + V-ing (beda dengan 'used to + V1' = dulu terbiasa)." },
+  { topic: "Passive Voice", rule: "be (is/was/has been/had been) + V3; modal + be + V3; pasif gerund: being + V3." },
+  { topic: "Participial Phrase (Dangling Modifier)", rule: "Frasa pembuka (V-ing / Having + V3 / V3) di awal kalimat wajib diikuti subjek pelaku yang cocok tepat setelah koma." }
+];
+
+export const ACADEMIC_TRANSITIONS = [
+  { word: "however", meaning: "namun / akan tetapi" },
+  { word: "therefore", meaning: "oleh karena itu" },
+  { word: "consequently", meaning: "akibatnya" },
+  { word: "although / even though", meaning: "meskipun (+ S + V)" },
+  { word: "despite / in spite of", meaning: "meskipun (+ benda / V-ing)" },
+  { word: "moreover / furthermore", meaning: "selain itu / lebih lanjut" },
+  { word: "whereas / while", meaning: "sedangkan (kontras)" },
+  { word: "in contrast", meaning: "sebaliknya" },
+  { word: "nevertheless / nonetheless", meaning: "meskipun demikian" },
+  { word: "for instance / for example", meaning: "misalnya" },
+  { word: "in addition", meaning: "sebagai tambahan" },
+  { word: "due to / because of", meaning: "karena (+ benda)" }
 ];

@@ -529,6 +529,162 @@ const FORMULAS = {
     termKeys: ["verb", "ving", "conj"]
   },
 
+  subjunctive: {
+    shortLabel: "Subjunctive (V1 / be)",
+    title: "Subjunctive (Saran, Tuntutan, & Keharusan)",
+    preview: [
+      { text: "recommend / imperative + that + S", role: "guide" },
+      { text: "+", role: "op" },
+      { text: "V1 polos / be + V3", role: "key" }
+    ],
+    patterns: [
+      {
+        label: "Aktif (setelah suggest, recommend, require, essential, imperative)",
+        tokens: [
+          { text: "Verb/Adj pemicu + that + S", role: "guide", termKey: "subject" },
+          { text: "+", role: "op" },
+          { text: "V1 polos (tanpa -s / to)", role: "key", termKey: "v1" }
+        ]
+      },
+      {
+        label: "Pasif (di-...)",
+        tokens: [
+          { text: "that + Subject", role: "guide", termKey: "subject" },
+          { text: "+", role: "op" },
+          { text: "be + V3 (bukan is/was)", role: "key", termKey: "v3" }
+        ]
+      }
+    ],
+    rule: "Setelah kata saran/keharusan (recommend, suggest, insist, require, demand, essential, imperative, crucial) + that + subjek, kata kerjanya SELALU polos (V1 tanpa -s/-ed) atau 'be + V3' untuk pasif — walau subjeknya tunggal.",
+    exampleRight: "It is imperative that every student **read** the rules (pasif: **be revised**).",
+    exampleWrong: "It is imperative that every student **reads** the rules (pasif: **is revised**).",
+    termKeys: ["v1", "v3", "subject", "verb"]
+  },
+
+  inversion: {
+    shortLabel: "Inversion (Dibalik)",
+    title: "Inversion (Kata Bantu Pindah ke Depan Subjek)",
+    preview: [
+      { text: "Only after / Hardly / Rarely / So + Adj", role: "guide" },
+      { text: "+", role: "op" },
+      { text: "Aux + S + Verb", role: "key" }
+    ],
+    patterns: [
+      {
+        label: "Pembatas negatif di awal (Only after, Not until, Rarely, Never)",
+        tokens: [
+          { text: "Only after / Not until / Rarely", role: "guide" },
+          { text: "+", role: "op" },
+          { text: "did / have / should + S + V1", role: "key", termKey: "verb" }
+        ]
+      },
+      {
+        label: "Pasangan tetap Hardly ... when / No sooner ... than / So + Adj",
+        tokens: [
+          { text: "Hardly had + S + V3 ... when", role: "key", termKey: "v3" },
+          { text: "·", role: "op" },
+          { text: "So + Adj + be + S + that", role: "key" }
+        ]
+      }
+    ],
+    rule: "Jika kalimat dibuka kata negatif/pembatas (Only after, Not until, Hardly, No sooner, Rarely, Under no circumstances, So + sifat), urutannya dibalik seperti kalimat tanya (kata bantu + Subject + Verb). Ingat: setelah 'did', Verb kembali ke V1 polos!",
+    exampleRight: "Only after the test **did the team identify** the error.",
+    exampleWrong: "Only after the test **the team identified** the error.",
+    termKeys: ["verb", "v1", "v3", "subject"]
+  },
+
+  conditional: {
+    shortLabel: "Pengandaian (If)",
+    title: "Conditional (If), Wish, & Lest",
+    preview: [
+      { text: "Type 2: If + V2/were → would V1", role: "guide" },
+      { text: "·", role: "op" },
+      { text: "Type 3: If + had V3 → would have V3", role: "key" }
+    ],
+    patterns: [
+      {
+        label: "3 Tipe utama Conditional",
+        tokens: [
+          { text: "T1: V1 → will V1", role: "guide" },
+          { text: "·", role: "op" },
+          { text: "T2: V2/were → would V1", role: "key" },
+          { text: "·", role: "op" },
+          { text: "T3: had V3 → would have V3", role: "key", termKey: "v3" }
+        ]
+      },
+      {
+        label: "Bentuk dibalik tanpa 'If' & Lest",
+        tokens: [
+          { text: "Had + S + V3 (pengganti If)", role: "key" },
+          { text: "·", role: "op" },
+          { text: "lest + S + V1 / be", role: "key", termKey: "v1" }
+        ]
+      }
+    ],
+    rule: "Cocokkan pasangan waktunya: 'had + V3' selalu berpasangan dengan 'would have + V3' (pasif: would have been + V3). Untuk pengandaian formal, 'were' dipakai untuk semua subjek (If I were...).",
+    exampleRight: "If the team had checked earlier, the error **would have been avoided**.",
+    exampleWrong: "If the team had checked earlier, the error **would be avoided**.",
+    termKeys: ["verb", "v3", "modal"]
+  },
+
+  nounClause: {
+    shortLabel: "Indirect Question",
+    title: "Noun Clause & Pertanyaan Tidak Langsung",
+    preview: [
+      { text: "asked / know + whether / where / why", role: "guide" },
+      { text: "+", role: "op" },
+      { text: "Subject + Verb (JANGAN dibalik)", role: "key" }
+    ],
+    patterns: [
+      {
+        label: "Susunan di dalam kalimat berita",
+        tokens: [
+          { text: "Question word / whether", role: "guide", termKey: "conj" },
+          { text: "+", role: "op" },
+          { text: "Subject", role: "key", termKey: "subject" },
+          { text: "+", role: "op" },
+          { text: "Verb", role: "key", termKey: "verb" }
+        ]
+      }
+    ],
+    rule: "Jika kata tanya (where, why, how, what, whether) berada di tengah kalimat pernyataan ('She asked where...'), susunannya HARUS normal Subject + Verb — jangan dibalik jadi 'was the laboratory'.",
+    exampleRight: "She asked where **the laboratory was**.",
+    exampleWrong: "She asked where **was the laboratory**.",
+    termKeys: ["subject", "verb", "conj"]
+  },
+
+  participial: {
+    shortLabel: "Frasa Pembuka",
+    title: "Participial Phrase & Dangling Modifier",
+    preview: [
+      { text: "Having + V3 / V-ing / V3,", role: "guide" },
+      { text: "+", role: "op" },
+      { text: "Subject yang COCOK pelakunya", role: "key" }
+    ],
+    patterns: [
+      {
+        label: "Pelaku tepat setelah koma harus nyambung!",
+        tokens: [
+          { text: "Having + V3 / V-ing (aktif)", role: "guide", termKey: "ving" },
+          { text: "+", role: "op" },
+          { text: "Orang/pelaku + Verb", role: "key", termKey: "subject" }
+        ]
+      },
+      {
+        label: "Pembuka pasif (di-...)",
+        tokens: [
+          { text: "V3 (Exposed to heat,)", role: "guide", termKey: "v3" },
+          { text: "+", role: "op" },
+          { text: "Benda yang dikenai aksi", role: "key", termKey: "subject" }
+        ]
+      }
+    ],
+    rule: "Cek kata tepat setelah tanda koma: dialah pelaku frasa pembuka! 'Having completed the observations, the students...' (masuk akal — mahasiswa yang menyelesaikan), BUKAN '...the data were entered' (data tidak bisa menyelesaikan observasi).",
+    exampleRight: "Having completed the observations, **the students entered** the data.",
+    exampleWrong: "Having completed the observations, **the data were entered**.",
+    termKeys: ["subject", "ving", "v3"]
+  },
+
   wordChoice: {
     shortLabel: "Posisi S + V + O",
     title: "Membaca Posisi Kata dalam Kalimat",
@@ -748,27 +904,40 @@ export function resolveGrammarFormula(question) {
     return FORMULAS.readingDetail;
   }
 
+  if (tag.includes("subjunctive")) return FORMULAS.subjunctive;
+  if (tag.includes("inversion") || tag.includes("dibalik") || tag.includes("only after") || tag.includes("hardly")) {
+    return FORMULAS.inversion;
+  }
+  if (tag.includes("conditional") || tag.includes("pengandaian") || tag.includes("wish") || tag.includes("lest")) {
+    return FORMULAS.conditional;
+  }
+  if (tag.includes("indirect") || tag.includes("noun clause") || tag.includes("pertanyaan tidak langsung")) {
+    return FORMULAS.nounClause;
+  }
+  if (tag.includes("participial") || tag.includes("dangling") || tag.includes("frasa pembuka") || tag.includes("pelaku kegiatan")) {
+    return FORMULAS.participial;
+  }
   if (tag.includes("me- vs di-") || tag.includes("sedang di-")) return FORMULAS.passiveVoice;
-  if (tag.includes("kesesuaian kata kerja") || tag.includes("along with") || tag.includes("neither") || tag.includes("pelaku kegiatan")) {
+  if (tag.includes("kesesuaian kata kerja") || tag.includes("along with") || tag.includes("together with") || tag.includes("neither") || tag.includes("a number of") || tag.includes("the number of")) {
     return FORMULAS.svAgreement;
   }
-  if (tag.includes("bentuk kata kerja") || tag.includes("bersamaan di masa lalu")) return FORMULAS.verbForm;
+  if (tag.includes("bentuk kata kerja") || tag.includes("tense") || tag.includes("bersamaan di masa lalu")) return FORMULAS.verbForm;
   if (tag.includes("tunggal & jamak") || tag.includes("one of the") || tag.includes("tak bisa dihitung")) {
     return FORMULAS.singularPlural;
   }
   if (tag.includes("kata benda vs kata sifat")) return FORMULAS.nounVsAdj;
   if (tag.includes("kata keterangan") || tag.includes("kata sifat")) return FORMULAS.adjAdv;
-  if (tag.includes("kata depan") || tag.includes("preposisi") || tag.includes("pasangan kata tetap") || tag.includes("usia")) {
+  if (tag.includes("kata depan") || tag.includes("preposisi") || tag.includes("gerund") || tag.includes("pasangan kata tetap") || tag.includes("usia")) {
     return FORMULAS.preposition;
   }
-  if (tag.includes("who/which") || tag.includes("dilarang pakai 'that'")) return FORMULAS.relativeClause;
-  if (tag.includes("penghubung") || tag.includes("because") || tag.includes("syarat") || tag.includes("penekanan waktu")) {
+  if (tag.includes("who/which") || tag.includes("many of which") || tag.includes("dilarang pakai 'that'")) return FORMULAS.relativeClause;
+  if (tag.includes("penghubung") || tag.includes("because") || tag.includes("despite") || tag.includes("syarat") || tag.includes("penekanan waktu")) {
     return FORMULAS.conjunction;
   }
   if (tag.includes("kata ganti") || tag.includes("dua benda")) return FORMULAS.pronoun;
   if (tag.includes("kata sandang") || tag.includes("a/an/the")) return FORMULAS.article;
-  if (tag.includes("perbandingan") || tag.includes("penguat") || tag.includes("peringkat")) return FORMULAS.comparison;
-  if (tag.includes("seragam") || tag.includes("not ... but") || tag.includes("lebih suka") || tag.includes("persetujuan") || tag.includes("apalagi")) {
+  if (tag.includes("perbandingan") || tag.includes("penguat") || tag.includes("peringkat") || tag.includes("that vs those")) return FORMULAS.comparison;
+  if (tag.includes("seragam") || tag.includes("parallel") || tag.includes("not ... but") || tag.includes("lebih suka") || tag.includes("persetujuan") || tag.includes("apalagi")) {
     return FORMULAS.parallel;
   }
 

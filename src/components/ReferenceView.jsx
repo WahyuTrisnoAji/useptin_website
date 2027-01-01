@@ -1,9 +1,16 @@
 import React, { useState, useEffect } from "react";
-import { PDF_CORRECTIONS, QUICK_NOTES, ECFSAW_UNITS } from "../data/guides.js";
+import {
+  PDF_CORRECTIONS,
+  QUICK_NOTES,
+  ECFSAW_UNITS,
+  FORMULA_CHEATSHEET,
+  ACADEMIC_TRANSITIONS
+} from "../data/guides.js";
 import { calcUseptScore, computeTargetPlan, clampTargetScore } from "../lib/scoring.js";
 
 const SUBTABS = [
   { id: "tips", label: "Tips Cepat" },
+  { id: "formulas", label: "Rumus Cepat" },
   { id: "pdf", label: "Koreksi Kunci PDF" },
   { id: "calc", label: "Hitung Skor" },
   { id: "about", label: "Modul & Sumber" }
@@ -86,7 +93,54 @@ export default function ReferenceView({ manifest, targetScore, onChangeTargetSco
         </div>
       )}
 
-      {/* TAB 2: KOREKSI PDF */}
+      {/* TAB 2: RUMUS CEPAT & TRANSISI AKADEMIK */}
+      {sub === "formulas" && (
+        <div className="space-y-6">
+          <section className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-xs">
+            <h2 className="m-0 mb-1 text-base font-bold text-[var(--ink)]">
+              16 Ringkasan Rumus Cepat Structure USEPT
+            </h2>
+            <p className="mt-0 mb-4 text-xs text-[var(--ink-muted)]">
+              Pegangan ringkas untuk diulang cepat sebelum ujian — mencakup SVA, Subjunctive, Inversion, Conditional, hingga Participial Phrase.
+            </p>
+            <div className="divide-y divide-[var(--border)]">
+              {FORMULA_CHEATSHEET.map((row, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 gap-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[210px_1fr] sm:gap-4"
+                >
+                  <div className="text-[13px] font-bold text-[var(--ink)]">{row.topic}</div>
+                  <div className="text-[13.5px] leading-relaxed text-[var(--ink-muted)]">
+                    {row.rule}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] p-5 shadow-xs">
+            <h2 className="m-0 mb-1 text-base font-bold text-[var(--ink)]">
+              Kata Transisi Akademik (Structure &amp; Reading)
+            </h2>
+            <p className="mt-0 mb-4 text-xs text-[var(--ink-muted)]">
+              Sangat sering menjadi kata kunci pembalik alur atau penyambung sebab-akibat di soal bacaan dan tata bahasa.
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {ACADEMIC_TRANSITIONS.map((t, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-soft)]/70 px-3.5 py-2.5 text-xs"
+                >
+                  <code className="font-mono font-semibold text-[var(--brand)]">{t.word}</code>
+                  <span className="text-right text-[var(--ink-muted)]">{t.meaning}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: KOREKSI PDF */}
       {sub === "pdf" && (
         <div className="space-y-3">
           <p className="text-sm text-[var(--ink-muted)]">
