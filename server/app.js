@@ -653,7 +653,10 @@ app.get("/api/profile/me", noStore, async (req, res) => {
 
 app.put("/api/profile/sync", noStore, async (req, res) => {
   try {
-    const result = await syncUserState(extractBearerToken(req), req.body?.state);
+    if (!req.body?.state || typeof req.body.state !== "object" || Array.isArray(req.body.state)) {
+      return res.status(400).json({ ok: false, error: "Payload state profil tidak valid." });
+    }
+    const result = await syncUserState(extractBearerToken(req), req.body.state);
     if (result.error) return res.status(result.status).json({ ok: false, error: result.error });
     res.json(result.data);
   } catch (err) {
