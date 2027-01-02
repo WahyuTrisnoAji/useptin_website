@@ -61,21 +61,29 @@ export async function fetchQuizBundle({
   token = null,
   clientId = null
 }) {
-  try {
-    const headers = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const data = await apiJson("/api/quiz", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ topic, count, difficulty, excludeIds, includeIds, clientId })
-    });
-    if (Array.isArray(data.questions)) {
-      return data;
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const payload = JSON.stringify({ topic, count, difficulty, excludeIds, includeIds, clientId });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const data = await apiJson("/api/quiz", {
+        method: "POST",
+        cache: "no-store",
+        headers,
+        body: payload
+      });
+      if (Array.isArray(data.questions)) {
+        return { ...data, isOfflineFallback: false };
+      }
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
     }
-  } catch {
-    // Graceful offline fallback using built-in 57 curated questions
   }
 
+  // Graceful offline fallback using built-in curated questions only after retry fails
   const questions = buildQuestionSet({
     corpus: { questions: FALLBACK_QUESTIONS, tracks: FALLBACK_TRACKS, passages: FALLBACK_PASSAGES },
     topic,
@@ -83,7 +91,13 @@ export async function fetchQuizBundle({
     stats,
     preferUnseen: true
   });
-  return { questions, tracks: FALLBACK_TRACKS, passages: FALLBACK_PASSAGES, cycleReset: false };
+  return {
+    questions,
+    tracks: FALLBACK_TRACKS,
+    passages: FALLBACK_PASSAGES,
+    cycleReset: false,
+    isOfflineFallback: true
+  };
 }
 
 export async function fetchQuestionsByIds(ids) {

@@ -138,6 +138,7 @@ export default function PracticeHome({
   const [studyMode, setStudyMode] = useState("learn");
   const [count, setCount] = useState("5");
   const [difficulty, setDifficulty] = useState("all");
+  const [launchingKey, setLaunchingKey] = useState(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const plan = computeTargetPlan(targetScore);
@@ -146,10 +147,12 @@ export default function PracticeHome({
 
   function launch(topicId, overrideMode, overrideCount) {
     if (loadingQuiz) return;
+    const targetCount = Number(overrideCount || count);
+    setLaunchingKey(`${topicId}:${targetCount}`);
     onStart({
       studyMode: overrideMode || studyMode,
       topic: topicId,
-      count: Number(overrideCount || count),
+      count: targetCount,
       difficulty
     });
   }
@@ -339,14 +342,22 @@ export default function PracticeHome({
               type="button"
               disabled={loadingQuiz}
               onClick={() => launch("tryout", "exam", "15")}
-              className="coss-btn-secondary group flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left cursor-pointer"
+              className="coss-btn-secondary group flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left disabled:opacity-60 cursor-pointer"
             >
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-soft)] text-[var(--ink)] group-hover:bg-[var(--brand-soft)] group-hover:text-[var(--brand)] transition-colors">
-                  <Clock className="h-4 w-4" />
+                  {loadingQuiz && launchingKey === "tryout:15" ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--brand)]" />
+                  ) : (
+                    <Clock className="h-4 w-4" />
+                  )}
                 </span>
                 <div>
-                  <div className="text-sm font-semibold text-[var(--ink)]">Mini-Tryout · 15 Soal</div>
+                  <div className="text-sm font-semibold text-[var(--ink)]">
+                    {loadingQuiz && launchingKey === "tryout:15"
+                      ? "Menyiapkan 15 soal..."
+                      : "Mini-Tryout · 15 Soal"}
+                  </div>
                   <div className="text-xs text-[var(--ink-muted)]">15 menit · langsung keluar perkiraan skor</div>
                 </div>
               </div>
@@ -357,14 +368,22 @@ export default function PracticeHome({
               type="button"
               disabled={loadingQuiz}
               onClick={() => launch("tryout", "exam", "140")}
-              className="coss-btn-secondary group flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left cursor-pointer"
+              className="coss-btn-secondary group flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left disabled:opacity-60 cursor-pointer"
             >
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-soft)] text-[var(--ink)] group-hover:bg-[var(--brand-soft)] group-hover:text-[var(--brand)] transition-colors">
-                  <Clock className="h-4 w-4" />
+                  {loadingQuiz && launchingKey === "tryout:140" ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--brand)]" />
+                  ) : (
+                    <Clock className="h-4 w-4" />
+                  )}
                 </span>
                 <div>
-                  <div className="text-sm font-semibold text-[var(--ink)]">Simulasi USEPT Asli · 140 Soal</div>
+                  <div className="text-sm font-semibold text-[var(--ink)]">
+                    {loadingQuiz && launchingKey === "tryout:140"
+                      ? "Menyiapkan 140 soal USEPT..."
+                      : "Simulasi USEPT Asli · 140 Soal"}
+                  </div>
                   <div className="text-xs text-[var(--ink-muted)]">115 menit · 50 Listening · 40 Structure · 50 Reading</div>
                 </div>
               </div>

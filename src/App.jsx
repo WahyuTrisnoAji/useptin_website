@@ -744,7 +744,11 @@ export default function App() {
         return;
       }
 
-      if (topic !== "wrong") {
+      if (bundle.isOfflineFallback) {
+        showToast(
+          "Server sedang tidak terjangkau — memakai soal cadangan lokal. Coba refresh jika koneksi sudah normal."
+        );
+      } else if (topic !== "wrong") {
         handleMarkQuestionsSeen(
           bundle.questions.map((q) => q.id),
           Boolean(bundle.cycleReset)
